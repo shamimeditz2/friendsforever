@@ -1,13 +1,14 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, ExternalLink, X, XCircle } from 'lucide-react';
+import { CheckCircle2, ExternalLink, Trash2, X, XCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { PaymentRequest } from '../../types/ffa';
-import { approvePaymentRequest, rejectPaymentRequest } from '../../lib/dbService';
+import { approvePaymentRequest, deletePaymentRequest, rejectPaymentRequest } from '../../lib/dbService';
+import { formatReadableError } from '../../lib/uploadService';
 import { formatBDT, formatDhakaDateTime, MONTHS_SHORT_EN } from '../../lib/formatters';
 
 export const PaymentRequestsManager: React.FC = () => {
-  const { user, userProfile, role, hasPermission } = useAuth();
+  const { user, userProfile, role, isAdmin, hasPermission } = useAuth();
   const { paymentRequests } = useData();
 
   const [statusTab, setStatusTab] = useState<'pending' | 'approved' | 'rejected'>('pending');
@@ -15,9 +16,11 @@ export const PaymentRequestsManager: React.FC = () => {
   const [actionError, setActionError] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<PaymentRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<PaymentRequest | null>(null);
   const [previewImg, setPreviewImg] = useState<string | null>(null);
 
   const canApprove = hasPermission('approve_payments');
+  const canDelete = isAdmin || hasPermission('approve_payments') || hasPermission('manage_finances');
 
   const actor = useMemo(
     () => ({
@@ -60,7 +63,22 @@ export const PaymentRequestsManager: React.FC = () => {
       setRejectTarget(null);
       setRejectReason('');
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : 'Rejection failed.');
+      setActionError(formatReadableError(err, 'Rejection failed.'));
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !canDelete) return;
+    setActionError(null);
+    setProcessingId(deleteTarget.requestId);
+    try {
+      await deletePaymentRequest(actor, deleteTarget);
+      setDeleteTarget(null);
+    } catch (err) {
+      setActionError(formatReadableError(err, 'Failed to delete payment request.'));
+      setDeleteTarget(null);
     } finally {
       setProcessingId(null);
     }
@@ -156,33 +174,57 @@ export const PaymentRequestsManager: React.FC = () => {
                     </td>
                     <td className="px-5 py-3.5 text-right whitespace-nowrap">
                       {req.status === 'pending' ? (
-                        canApprove ? (
-                          <div className="inline-flex items-center gap-2">
+                        <div className="inline-flex items-center gap-2">
+                          {canApprove ? (
+                            <>
+                              <button
+                                disabled={processingId === req.requestId}
+                                onClick={() => handleApprove(req)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#075B43] text-white text-xs font-semibold hover:bg-[#15966B] disabled:opacity-50"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Approve
+                              </button>
+                              <button
+                                disabled={processingId === req.requestId}
+                                onClick={() => setRejectTarget(req)}
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 disabled:opacity-50"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                Reject
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-xs text-[#172D25]/55">View Only</span>
+                          )}
+                          {canDelete && (
                             <button
                               disabled={processingId === req.requestId}
-                              onClick={() => handleApprove(req)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#075B43] text-white text-xs font-semibold hover:bg-[#15966B] disabled:opacity-50"
+                              onClick={() => setDeleteTarget(req)}
+                              className="p-1.5 rounded-lg text-red-700 hover:bg-red-50 disabled:opacity-50"
+                              title="Delete Payment Request"
                             >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              Approve
+                              <Trash2 className="w-4 h-4" />
                             </button>
-                            <button
-                              disabled={processingId === req.requestId}
-                              onClick={() => setRejectTarget(req)}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-200 text-red-700 text-xs font-semibold hover:bg-red-50 disabled:opacity-50"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              Reject
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-[#172D25]/55">View Only</span>
-                        )
+                          )}
+                        </div>
                       ) : (
-                        <div className="text-xs text-[#172D25]/70">
-                          <p className="font-semibold">{req.reviewedByName || 'Reviewer'}</p>
-                          {req.rejectionReason && (
-                            <p className="text-red-700 text-[11px]">{req.rejectionReason}</p>
+                        <div className="inline-flex items-center gap-3 justify-end">
+                          <div className="text-xs text-[#172D25]/70 text-right">
+                            <p className="font-semibold">{req.reviewedByName || 'Reviewer'}</p>
+                            {req.rejectionReason && (
+                              <p className="text-red-700 text-[11px]">{req.rejectionReason}</p>
+                            )}
+                          </div>
+                          {canDelete && (
+                            <button
+                              disabled={processingId === req.requestId}
+                              onClick={() => setDeleteTarget(req)}
+                              className="p-1.5 rounded-lg text-red-700 hover:bg-red-50 disabled:opacity-50"
+                              title="Delete Payment Request"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
                           )}
                         </div>
                       )}
@@ -229,6 +271,38 @@ export const PaymentRequestsManager: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h2 className="font-display text-lg font-bold text-[#172D25]">
+              Delete Payment Request?
+            </h2>
+            <p className="text-xs text-[#172D25]/75">
+              Are you sure you want to permanently delete the {formatBDT(deleteTarget.amount)} payment request from{' '}
+              <strong>{deleteTarget.memberName}</strong> ({deleteTarget.referenceCode})?
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={processingId === deleteTarget.requestId}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl border border-[#075B43]/20 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={processingId === deleteTarget.requestId}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-xl bg-red-700 text-white text-sm font-semibold hover:bg-red-800 disabled:opacity-50"
+              >
+                {processingId === deleteTarget.requestId ? 'Deleting...' : 'Delete Payment'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

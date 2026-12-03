@@ -535,7 +535,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks']);
-      allow delete: if false;
+      allow delete: if isValidId(depositId) && (isAdmin() || hasPermission('manage_finances'));
     }
 
     match /usedTransactions/{txKey} {
@@ -546,7 +546,8 @@ service cloud.firestore {
         && isValidUsedTransaction(incoming())
         && incoming().txKey == txKey
         && existsAfter(/databases/$(database)/documents/deposits/$(incoming().depositId));
-      allow update, delete: if false;
+      allow update: if false;
+      allow delete: if isValidId(txKey) && (isAdmin() || hasPermission('manage_finances'));
     }
 
     match /expenses/{expenseId} {
@@ -618,7 +619,7 @@ service cloud.firestore {
         && incoming().reviewedBy == request.auth.uid
         && incoming().reviewedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'rejectionReason', 'depositId']);
-      allow delete: if false;
+      allow delete: if isValidId(requestId) && (isAdmin() || hasPermission('approve_payments') || hasPermission('manage_finances'));
     }
 
     match /paymentRequestTrackers/{referenceCode} {
@@ -638,7 +639,7 @@ service cloud.firestore {
         && incoming().submittedAt == existing().submittedAt
         && incoming().reviewedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt', 'rejectionReason']);
-      allow delete: if false;
+      allow delete: if isValidId(referenceCode) && (isAdmin() || hasPermission('approve_payments') || hasPermission('manage_finances'));
     }
 
     match /activities/{activityId} {
@@ -740,7 +741,7 @@ service cloud.firestore {
         && incoming().notificationId == existing().notificationId
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['readBy']);
-      allow delete: if isAdmin();
+      allow delete: if isValidId(notificationId) && (isAdmin() || hasPermission('approve_payments'));
     }
 
     match /expenseCategories/{categoryId} {

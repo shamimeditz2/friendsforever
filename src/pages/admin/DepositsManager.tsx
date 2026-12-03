@@ -1,15 +1,16 @@
 import React, { useMemo, useState } from 'react';
-import { FileText, Plus, RotateCcw, X } from 'lucide-react';
+import { FileText, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { ContributionType, Deposit, PaymentMethod } from '../../types/ffa';
-import { createDirectDeposit, reverseDeposit } from '../../lib/dbService';
+import { createDirectDeposit, deleteDeposit, reverseDeposit } from '../../lib/dbService';
 import { computeContributionMatrix } from '../../lib/financialService';
 import { formatBDT, formatDhakaDateTime, getDhakaNowParts, MONTHS_BN, MONTHS_SHORT_EN } from '../../lib/formatters';
+import { formatReadableError } from '../../lib/uploadService';
 import { ReceiptModal } from '../../components/ReceiptModal';
 
 export const DepositsManager: React.FC = () => {
-  const { user, userProfile, role, hasPermission } = useAuth();
+  const { user, userProfile, role, isAdmin, hasPermission } = useAuth();
   const { members, deposits } = useData();
   const { year: curYear, month: curMonth } = getDhakaNowParts();
 
@@ -21,6 +22,9 @@ export const DepositsManager: React.FC = () => {
   const [receiptDeposit, setReceiptDeposit] = useState<Deposit | null>(null);
   const [reverseTarget, setReverseTarget] = useState<Deposit | null>(null);
   const [reverseReason, setReverseReason] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Deposit | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [memberId, setMemberId] = useState('');
   const [amount, setAmount] = useState('');
@@ -35,6 +39,7 @@ export const DepositsManager: React.FC = () => {
 
   const canAdd = hasPermission('add_deposits');
   const canReverse = hasPermission('manage_finances');
+  const canDelete = isAdmin || hasPermission('manage_finances');
 
   const actor = useMemo(
     () => ({
@@ -107,13 +112,31 @@ export const DepositsManager: React.FC = () => {
   const handleReverse = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reverseTarget) return;
+    setActionError(null);
     setSaving(true);
     try {
       await reverseDeposit(actor, reverseTarget, reverseReason);
       setReverseTarget(null);
       setReverseReason('');
+    } catch (err) {
+      setActionError(formatReadableError(err, 'Failed to reverse deposit.'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || !canDelete) return;
+    setActionError(null);
+    setDeleting(true);
+    try {
+      await deleteDeposit(actor, deleteTarget);
+      setDeleteTarget(null);
+    } catch (err) {
+      setActionError(formatReadableError(err, 'Failed to delete deposit.'));
+      setDeleteTarget(null);
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -138,6 +161,13 @@ export const DepositsManager: React.FC = () => {
           </button>
         )}
       </div>
+
+      {actionError && (
+        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex justify-between items-center">
+          <span>{actionError}</span>
+          <button onClick={() => setActionError(null)} className="font-bold">×</button>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="inline-flex items-center gap-1 p-1 bg-white border border-[#075B43]/15 rounded-xl">
@@ -254,6 +284,16 @@ export const DepositsManager: React.FC = () => {
                           >
                             <RotateCcw className="w-3.5 h-3.5" />
                             Reverse
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            onClick={() => setDeleteTarget(d)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-red-200 text-xs font-medium text-red-700 hover:bg-red-50"
+                            title="Delete Deposit"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Delete
                           </button>
                         )}
                       </td>
@@ -530,6 +570,38 @@ export const DepositsManager: React.FC = () => {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {deleteTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4">
+            <h2 className="font-display text-lg font-bold text-[#172D25]">
+              Delete Deposit ({deleteTarget.depositId})?
+            </h2>
+            <p className="text-xs text-[#172D25]/75">
+              Are you sure you want to permanently delete this {formatBDT(deleteTarget.amount)} deposit for{' '}
+              <strong>{deleteTarget.memberName}</strong>? Total fund balance will be recalculated automatically and this deletion will be logged.
+            </p>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={() => setDeleteTarget(null)}
+                className="px-4 py-2 rounded-xl border border-[#075B43]/20 text-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleting}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 rounded-xl bg-red-700 text-white text-sm font-semibold hover:bg-red-800 disabled:opacity-50"
+              >
+                {deleting ? 'Deleting...' : 'Delete Deposit'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

@@ -665,6 +665,53 @@ export async function rejectPaymentRequest(
   }
 }
 
+export async function deletePaymentRequest(
+  actor: ActorInfo,
+  req: PaymentRequest
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'paymentRequests', req.requestId));
+
+  if (/^[a-zA-Z0-9_-]{2,128}$/.test(req.referenceCode)) {
+    batch.delete(doc(db, 'paymentRequestTrackers', req.referenceCode));
+  }
+
+  try {
+    const notifSnap = await getDocs(
+      query(collection(db, 'notifications'), where('relatedId', '==', req.requestId))
+    );
+    notifSnap.docs.forEach((d) => {
+      batch.delete(d.ref);
+    });
+  } catch (err) {
+    console.warn('Could not clean up related notifications during delete:', err);
+  }
+
+  const audit = buildAuditEntry(
+    actor,
+    'DELETE_PAYMENT_REQUEST',
+    'paymentRequests',
+    req.requestId,
+    {
+      referenceCode: req.referenceCode,
+      memberId: req.memberId,
+      memberName: req.memberName,
+      amount: req.amount,
+      paymentMethod: req.paymentMethod,
+      transactionId: req.transactionId,
+      status: req.status,
+    },
+    null
+  );
+  batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `paymentRequests/${req.requestId}`);
+  }
+}
+
 // =========================================================
 // 4. DIRECT DEPOSIT & REVERSAL (ADMIN / MODERATOR)
 // =========================================================
@@ -781,6 +828,45 @@ export async function reverseDeposit(
     await recalculateAndWriteSnapshot(actor.uid);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, `deposits/${deposit.depositId}`);
+  }
+}
+
+export async function deleteDeposit(
+  actor: ActorInfo,
+  deposit: Deposit
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'deposits', deposit.depositId));
+
+  const txKey = buildTxKey(deposit.paymentMethod, deposit.transactionId);
+  if (/^[a-zA-Z0-9_-]{2,128}$/.test(txKey)) {
+    batch.delete(doc(db, 'usedTransactions', txKey));
+  }
+
+  const audit = buildAuditEntry(
+    actor,
+    'DELETE_DEPOSIT',
+    'deposits',
+    deposit.depositId,
+    {
+      memberId: deposit.memberId,
+      memberName: deposit.memberName,
+      amount: deposit.amount,
+      month: deposit.month,
+      year: deposit.year,
+      paymentMethod: deposit.paymentMethod,
+      transactionId: deposit.transactionId,
+      status: deposit.status,
+    },
+    null
+  );
+  batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
+
+  try {
+    await batch.commit();
+    await recalculateAndWriteSnapshot(actor.uid);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `deposits/${deposit.depositId}`);
   }
 }
 
