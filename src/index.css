@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --ffa-emerald-deep: #075B43;
+    --ffa-emerald: #15966B;
+    --ffa-gold: #D9B65B;
+    --ffa-bg: #F3F7F4;
+    --ffa-ink: #172D25;
+  }
+
+  html {
+    font-family: 'Hind Siliguri', 'Noto Sans Bengali', 'DM Sans', system-ui, -apple-system, sans-serif;
+    scroll-behavior: smooth;
+    color: #172D25;
+    background-color: #F3F7F4;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Hind Siliguri', 'Noto Sans Bengali', sans-serif;
+    text-wrap: balance;
+  }
+
+  .font-bengali {
+    font-family: 'Hind Siliguri', 'Noto Sans Bengali', sans-serif;
+  }
+
+  .font-mono-num {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}

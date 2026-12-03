@@ -1,0 +1,6 @@
+{
+  "name": "Friends Forever Association (FFA-17)",
+  "description": "SSC Batch 2017 Social Welfare & Financial Management Platform — Together in Friendship, United for Humanity.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

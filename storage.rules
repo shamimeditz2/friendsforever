@@ -1,0 +1,41 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidImageUpload() {
+      return request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|jpg|png|webp)');
+    }
+
+    function isValidReceiptUpload() {
+      return request.resource.size <= 8 * 1024 * 1024
+        && request.resource.contentType.matches('(image/(jpeg|jpg|png|webp)|application/pdf)');
+    }
+
+    // Public payment proof screenshots (create-only, validated type & <= 5MB)
+    match /paymentScreenshots/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isValidImageUpload();
+    }
+
+    // Member avatars, activity photos, gallery albums, event/notice banners
+    match /media/{folder}/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && isValidImageUpload();
+    }
+
+    // Expense receipts
+    match /receipts/{fileName} {
+      allow read: if true;
+      allow write: if isSignedIn() && isValidReceiptUpload();
+    }
+
+    // Deny everything else
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1,0 +1,467 @@
+{
+  "entities": {
+    "SystemBootstrap": {
+      "title": "SystemBootstrap",
+      "description": "One-time Super Admin initialization lock record.",
+      "type": "object",
+      "properties": {
+        "initialized": { "type": "boolean" },
+        "superAdminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "superAdminEmail": { "type": "string", "maxLength": 180 },
+        "initializedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["initialized", "superAdminUid", "superAdminEmail", "initializedAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Authenticated user account and RBAC permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 180 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "moderator", "member"] },
+        "permissions": { "type": "array" },
+        "status": { "type": "string", "enum": ["active", "inactive", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "email", "role", "permissions", "status", "createdAt", "createdBy"]
+    },
+    "MemberPublic": {
+      "title": "MemberPublic",
+      "description": "Public directory profile of an SSC Batch 2017 member (PII isolated unless explicitly published).",
+      "type": "object",
+      "properties": {
+        "memberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "photoURL": { "type": "string", "maxLength": 160000 },
+        "batch": { "type": "integer" },
+        "schoolName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "profession": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "publicVisibility": { "type": "boolean" },
+        "contactPublic": { "type": "boolean" },
+        "publicPhone": { "type": "string", "maxLength": 30 },
+        "publicEmail": { "type": "string", "maxLength": 180 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "joinedAt": { "type": "string", "maxLength": 40 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["memberId", "name", "batch", "schoolName", "profession", "publicVisibility", "contactPublic", "status", "joinedAt", "createdBy", "createdAt"]
+    },
+    "MemberPrivateContact": {
+      "title": "MemberPrivateContact",
+      "description": "Isolated PII contact details for a member (restricted to authorized staff).",
+      "type": "object",
+      "properties": {
+        "phone": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 180 },
+        "address": { "type": "string", "maxLength": 300 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["phone", "email", "address", "updatedBy", "updatedAt"]
+    },
+    "Deposit": {
+      "title": "Deposit",
+      "description": "Official approved or reversed member contribution deposit.",
+      "type": "object",
+      "properties": {
+        "depositId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "amountPoisha": { "type": "integer" },
+        "month": { "type": "integer" },
+        "year": { "type": "integer" },
+        "type": { "type": "string", "enum": ["Monthly Contribution", "Special Donation", "Emergency Donation", "Other Contribution"] },
+        "paymentMethod": { "type": "string", "enum": ["bKash", "Nagad", "Rocket", "Bank Transfer", "Cash"] },
+        "transactionId": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "paymentRequestId": { "type": "string", "maxLength": 128 },
+        "idempotencyKey": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "status": { "type": "string", "enum": ["approved", "reversed"] },
+        "isReversal": { "type": "boolean" },
+        "reversalOfId": { "type": "string", "maxLength": 64 },
+        "remarks": { "type": "string", "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "approvedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "approvedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["depositId", "memberId", "memberName", "amount", "amountPoisha", "month", "year", "type", "paymentMethod", "transactionId", "idempotencyKey", "status", "isReversal", "createdBy", "createdByName", "approvedBy", "approvedByName", "approvedAt", "createdAt"]
+    },
+    "UsedTransaction": {
+      "title": "UsedTransaction",
+      "description": "Idempotent duplicate transaction ID lock record.",
+      "type": "object",
+      "properties": {
+        "txKey": { "type": "string", "minLength": 3, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "transactionId": { "type": "string", "maxLength": 100 },
+        "depositId": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txKey", "paymentMethod", "transactionId", "depositId", "createdBy", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Association social welfare or operational expense record.",
+      "type": "object",
+      "properties": {
+        "expenseId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "amountPoisha": { "type": "integer" },
+        "date": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "location": { "type": "string", "maxLength": 160 },
+        "beneficiaryDetails": { "type": "string", "maxLength": 300 },
+        "receiptURL": { "type": "string", "maxLength": 240000 },
+        "activityId": { "type": "string", "maxLength": 64 },
+        "activityTitle": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "reversed"] },
+        "isReversal": { "type": "boolean" },
+        "reversalOfId": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["expenseId", "title", "category", "amount", "amountPoisha", "date", "status", "isReversal", "createdBy", "createdByName", "updatedBy", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Manual payment verification request submitted by a member.",
+      "type": "object",
+      "properties": {
+        "requestId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceCode": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "amountPoisha": { "type": "integer" },
+        "month": { "type": "integer" },
+        "year": { "type": "integer" },
+        "contributionType": { "type": "string", "enum": ["Monthly Contribution", "Special Donation", "Emergency Donation", "Other Contribution"] },
+        "paymentMethod": { "type": "string", "enum": ["bKash", "Nagad", "Rocket", "Bank Transfer"] },
+        "transactionId": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "paymentDate": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "screenshotURL": { "type": "string", "maxLength": 240000 },
+        "remarks": { "type": "string", "maxLength": 400 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedByName": { "type": "string", "maxLength": 120 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "rejectionReason": { "type": "string", "maxLength": 400 },
+        "depositId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["requestId", "referenceCode", "memberId", "memberName", "amount", "amountPoisha", "month", "year", "contributionType", "paymentMethod", "transactionId", "paymentDate", "status", "submittedAt"]
+    },
+    "PaymentRequestTracker": {
+      "title": "PaymentRequestTracker",
+      "description": "Publicly queryable status tracker keyed by exact secret referenceCode without exposing PII.",
+      "type": "object",
+      "properties": {
+        "referenceCode": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "month": { "type": "integer" },
+        "year": { "type": "integer" },
+        "amount": { "type": "number" },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "rejectionReason": { "type": "string", "maxLength": 400 }
+      },
+      "required": ["referenceCode", "status", "month", "year", "amount", "paymentMethod", "submittedAt"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "Social welfare or community activity.",
+      "type": "object",
+      "properties": {
+        "activityId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "coverImage": { "type": "string", "maxLength": 240000 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "location": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "description": { "type": "string", "maxLength": 2500 },
+        "totalExpenditure": { "type": "number" },
+        "beneficiaries": { "type": "integer" },
+        "status": { "type": "string", "enum": ["draft", "published"] },
+        "photoGallery": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["activityId", "title", "category", "date", "location", "description", "totalExpenditure", "beneficiaries", "status", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "GalleryAlbum": {
+      "title": "GalleryAlbum",
+      "description": "Photo gallery album with bounded photo URLs and captions.",
+      "type": "object",
+      "properties": {
+        "albumId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "activityId": { "type": "string", "maxLength": 64 },
+        "coverImage": { "type": "string", "maxLength": 240000 },
+        "photos": { "type": "array" },
+        "archived": { "type": "boolean" },
+        "uploadDate": { "type": "string", "maxLength": 32 },
+        "uploadedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "uploadedByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["albumId", "title", "category", "coverImage", "photos", "archived", "uploadDate", "uploadedBy", "uploadedByName", "createdAt"]
+    },
+    "Event": {
+      "title": "Event",
+      "description": "Reunion, tour, meeting, or social campaign event.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "eventType": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "coverImage": { "type": "string", "maxLength": 240000 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "time": { "type": "string", "maxLength": 40 },
+        "venue": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "estimatedBudget": { "type": "number" },
+        "status": { "type": "string", "enum": ["Upcoming", "Ongoing", "Completed", "Cancelled"] },
+        "contactPerson": { "type": "string", "maxLength": 160 },
+        "registrationInfo": { "type": "string", "maxLength": 400 },
+        "published": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["eventId", "title", "eventType", "date", "venue", "description", "estimatedBudget", "status", "published", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Notice": {
+      "title": "Notice",
+      "description": "Official association notice board announcement.",
+      "type": "object",
+      "properties": {
+        "noticeId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 2500 },
+        "date": { "type": "string", "minLength": 8, "maxLength": 32 },
+        "expiryDate": { "type": "string", "maxLength": 32 },
+        "priority": { "type": "string", "enum": ["normal", "important", "urgent"] },
+        "coverImage": { "type": "string", "maxLength": 240000 },
+        "published": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["noticeId", "title", "category", "description", "date", "priority", "published", "createdBy", "createdByName", "createdAt", "updatedAt"]
+    },
+    "StaffNotification": {
+      "title": "StaffNotification",
+      "description": "Private admin/moderator notifications for pending payment requests and alerts.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 500 },
+        "type": { "type": "string", "enum": ["payment_request", "expense", "system"] },
+        "relatedId": { "type": "string", "maxLength": 64 },
+        "readBy": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "title", "message", "type", "readBy", "createdAt"]
+    },
+    "ExpenseCategory": {
+      "title": "ExpenseCategory",
+      "description": "Expense category taxonomy.",
+      "type": "object",
+      "properties": {
+        "categoryId": { "type": "string", "minLength": 2, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "nameBn": { "type": "string", "maxLength": 100 },
+        "description": { "type": "string", "maxLength": 240 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["categoryId", "name", "active", "createdBy", "createdAt"]
+    },
+    "AssociationSettings": {
+      "title": "AssociationSettings",
+      "description": "Public website & organizational settings.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "shortName": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "batchYear": { "type": "integer" },
+        "logoUrl": { "type": "string", "maxLength": 600 },
+        "email": { "type": "string", "maxLength": 180 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 240 },
+        "facebookUrl": { "type": "string", "maxLength": 300 },
+        "heroHeading": { "type": "string", "maxLength": 200 },
+        "heroSubheading": { "type": "string", "maxLength": 500 },
+        "aboutText": { "type": "string", "maxLength": 2000 },
+        "showMemberDirectoryPublic": { "type": "boolean" },
+        "showFinancialReportsPublic": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "shortName", "tagline", "batchYear", "showMemberDirectoryPublic", "showFinancialReportsPublic", "updatedBy", "updatedAt"]
+    },
+    "PaymentSettings": {
+      "title": "PaymentSettings",
+      "description": "Configured mobile banking and bank account instructions.",
+      "type": "object",
+      "properties": {
+        "bkashNumber": { "type": "string", "maxLength": 30 },
+        "bkashType": { "type": "string", "maxLength": 40 },
+        "nagadNumber": { "type": "string", "maxLength": 30 },
+        "nagadType": { "type": "string", "maxLength": 40 },
+        "rocketNumber": { "type": "string", "maxLength": 30 },
+        "rocketType": { "type": "string", "maxLength": 40 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "bankAccountName": { "type": "string", "maxLength": 120 },
+        "bankAccountNumber": { "type": "string", "maxLength": 60 },
+        "bankBranch": { "type": "string", "maxLength": 120 },
+        "instructions": { "type": "string", "maxLength": 1000 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bkashNumber", "nagadNumber", "rocketNumber", "bankName", "bankAccountNumber", "updatedBy", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only audit trail of sensitive actions.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["super_admin", "admin", "moderator"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "module": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "recordId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "previousData": { "type": "string", "maxLength": 4000 },
+        "newData": { "type": "string", "maxLength": 4000 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "timestamp": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "userId", "userName", "role", "action", "module", "recordId", "timestamp"]
+    },
+    "FinancialSnapshot": {
+      "title": "FinancialSnapshot",
+      "description": "Official verified aggregate financial balances.",
+      "type": "object",
+      "properties": {
+        "totalApprovedDepositsPoisha": { "type": "integer" },
+        "totalApprovedExpensesPoisha": { "type": "integer" },
+        "availableBalancePoisha": { "type": "integer" },
+        "totalApprovedDeposits": { "type": "number" },
+        "totalApprovedExpenses": { "type": "number" },
+        "availableBalance": { "type": "number" },
+        "totalContributionsCount": { "type": "integer" },
+        "totalExpensesCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["totalApprovedDepositsPoisha", "totalApprovedExpensesPoisha", "availableBalancePoisha", "totalApprovedDeposits", "totalApprovedExpenses", "availableBalance", "updatedAt", "updatedBy"]
+    }
+  },
+  "firestore": {
+    "/systemConfig/{docId}": {
+      "schema": { "$ref": "#/entities/SystemBootstrap" },
+      "description": "One-time Super Admin bootstrap configuration."
+    },
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User accounts and RBAC roles/permissions keyed by Firebase Auth UID."
+    },
+    "/members/{memberId}": {
+      "schema": { "$ref": "#/entities/MemberPublic" },
+      "description": "Public directory profiles for SSC Batch 2017 members."
+    },
+    "/members/{memberId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/MemberPrivateContact" },
+      "description": "Isolated PII contact information for members."
+    },
+    "/deposits/{depositId}": {
+      "schema": { "$ref": "#/entities/Deposit" },
+      "description": "Official approved or reversed contribution deposits."
+    },
+    "/usedTransactions/{txKey}": {
+      "schema": { "$ref": "#/entities/UsedTransaction" },
+      "description": "Atomic duplicate transaction ID prevention registry."
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Expenses linked to categories and social activities."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/PaymentRequest" },
+      "description": "Manual payment verification requests awaiting review."
+    },
+    "/paymentRequestTrackers/{referenceCode}": {
+      "schema": { "$ref": "#/entities/PaymentRequestTracker" },
+      "description": "PII-free payment request status tracker accessible only by exact reference code."
+    },
+    "/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/Activity" },
+      "description": "Social welfare and community activities."
+    },
+    "/gallery/{albumId}": {
+      "schema": { "$ref": "#/entities/GalleryAlbum" },
+      "description": "Photo gallery albums."
+    },
+    "/events/{eventId}": {
+      "schema": { "$ref": "#/entities/Event" },
+      "description": "Association reunions, tours, and events."
+    },
+    "/notices/{noticeId}": {
+      "schema": { "$ref": "#/entities/Notice" },
+      "description": "Official notice board announcements."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/StaffNotification" },
+      "description": "Private staff notifications."
+    },
+    "/expenseCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/ExpenseCategory" },
+      "description": "Expense categories."
+    },
+    "/associationSettings/{docId}": {
+      "schema": { "$ref": "#/entities/AssociationSettings" },
+      "description": "General association branding and privacy settings."
+    },
+    "/paymentSettings/{docId}": {
+      "schema": { "$ref": "#/entities/PaymentSettings" },
+      "description": "Payment account configurations for bKash, Nagad, Rocket, and Bank."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit history logs."
+    },
+    "/financialSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/FinancialSnapshot" },
+      "description": "Synchronized official financial snapshot."
+    }
+  }
+}
