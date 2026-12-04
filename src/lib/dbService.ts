@@ -18,6 +18,7 @@ import {
   AssociationSettings,
   AuditLog,
   BOOTSTRAPPED_OWNER_EMAIL,
+  BackupSettings,
   ContributionType,
   DEFAULT_ADMIN_PERMISSIONS,
   DEFAULT_ASSOCIATION_SETTINGS,
@@ -45,6 +46,7 @@ import {
   fromPoisha,
   generateId,
   generatePaymentReference,
+  sanitizeExternalUrl,
   sanitizeMediaRef,
   sanitizeText,
   toPoisha,
@@ -616,6 +618,17 @@ export async function approvePaymentRequest(
       throw error;
     }
     handleFirestoreError(error, OperationType.WRITE, `paymentRequests/${req.requestId}`);
+  }
+}
+
+export async function fetchPaymentRequestById(requestId: string): Promise<PaymentRequest | null> {
+  const cleanId = sanitizeText(requestId, 128);
+  if (!cleanId) return null;
+  try {
+    const snap = await getDoc(doc(db, 'paymentRequests', cleanId));
+    return snap.exists() ? (snap.data() as PaymentRequest) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `paymentRequests/${cleanId}`);
   }
 }
 
@@ -1474,6 +1487,11 @@ export async function updateAssociationSettings(
   previous: AssociationSettings,
   next: AssociationSettings
 ): Promise<void> {
+  const facebookUrl = sanitizeExternalUrl(next.facebookUrl, 300);
+  const whatsappUrl = sanitizeExternalUrl(next.whatsappUrl, 300);
+  const youtubeUrl = sanitizeExternalUrl(next.youtubeUrl, 300);
+  const instagramUrl = sanitizeExternalUrl(next.instagramUrl, 300);
+
   const batch = writeBatch(db);
   batch.set(doc(db, 'associationSettings', 'general'), {
     name: sanitizeText(next.name, 120),
@@ -1484,7 +1502,10 @@ export async function updateAssociationSettings(
     email: sanitizeText(next.email || '', 180),
     phone: sanitizeText(next.phone || '', 40),
     address: sanitizeText(next.address || '', 240),
-    facebookUrl: sanitizeText(next.facebookUrl || '', 300),
+    facebookUrl,
+    whatsappUrl,
+    youtubeUrl,
+    instagramUrl,
     heroHeading: sanitizeText(next.heroHeading || '', 200),
     heroSubheading: sanitizeText(next.heroSubheading || '', 500),
     aboutText: sanitizeText(next.aboutText || '', 2000),
@@ -1499,8 +1520,18 @@ export async function updateAssociationSettings(
     'UPDATE_ASSOCIATION_SETTINGS',
     'associationSettings',
     'general',
-    { name: previous.name, showFinancialReportsPublic: previous.showFinancialReportsPublic },
-    { name: next.name, showFinancialReportsPublic: next.showFinancialReportsPublic }
+    {
+      name: previous.name,
+      facebookUrl: previous.facebookUrl || '',
+      whatsappUrl: previous.whatsappUrl || '',
+      showFinancialReportsPublic: previous.showFinancialReportsPublic,
+    },
+    {
+      name: next.name,
+      facebookUrl,
+      whatsappUrl,
+      showFinancialReportsPublic: next.showFinancialReportsPublic,
+    }
   );
   batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
 
@@ -1605,3 +1636,104 @@ async function markNotificationsByRelatedIdRead(relatedId: string, uid: string):
     console.warn('Failed to clear related notifications:', error);
   }
 }
+
+export async function saveBackupSettings(
+  actor: ActorInfo,
+  previous: BackupSettings,
+  next: {
+    spreadsheetId: string;
+    spreadsheetUrl: string;
+    spreadsheetTitle: string;
+    autoSyncEnabled: boolean;
+    lastSyncedAtIso?: string;
+    lastSyncedBy?: string;
+    lastSyncCounts?: string;
+  }
+): Promise<void> {
+  const cleanId = next.spreadsheetId.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 150);
+  const cleanUrl = sanitizeExternalUrl(next.spreadsheetUrl, 300);
+  const cleanTitle = sanitizeText(next.spreadsheetTitle || '', 150);
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'backupSettings', 'googleSheets'), {
+    spreadsheetId: cleanId,
+    spreadsheetUrl: cleanUrl,
+    spreadsheetTitle: cleanTitle,
+    autoSyncEnabled: Boolean(next.autoSyncEnabled),
+    lastSyncedAtIso: sanitizeText(next.lastSyncedAtIso ?? previous.lastSyncedAtIso ?? '', 60),
+    lastSyncedBy: sanitizeText(next.lastSyncedBy ?? previous.lastSyncedBy ?? '', 120),
+    lastSyncCounts: sanitizeText(next.lastSyncCounts ?? previous.lastSyncCounts ?? '', 240),
+    updatedBy: actor.uid,
+    updatedAt: serverTimestamp(),
+  });
+
+  const audit = buildAuditEntry(
+    actor,
+    'UPDATE_BACKUP_SETTINGS',
+    'backupSettings',
+    'googleSheets',
+    {
+      spreadsheetId: previous.spreadsheetId,
+      autoSyncEnabled: previous.autoSyncEnabled,
+    },
+    {
+      spreadsheetId: cleanId,
+      spreadsheetTitle: cleanTitle,
+      autoSyncEnabled: Boolean(next.autoSyncEnabled),
+    }
+  );
+  batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'backupSettings/googleSheets');
+  }
+}
+
+export async function recordBackupSyncStatus(
+  actorUid: string,
+  actorName: string,
+  syncedAtIso: string,
+  countsSummary: string
+): Promise<void> {
+  try {
+    await updateDoc(doc(db, 'backupSettings', 'googleSheets'), {
+      lastSyncedAtIso: sanitizeText(syncedAtIso, 60),
+      lastSyncedBy: sanitizeText(actorName, 120),
+      lastSyncCounts: sanitizeText(countsSummary, 240),
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    console.warn('Could not update backup sync timestamp:', error);
+  }
+}
+
+export async function fetchMembersPrivateContactsMap(
+  memberIds: string[]
+): Promise<Record<string, MemberPrivateContact>> {
+  const map: Record<string, MemberPrivateContact> = {};
+  const chunkSize = 15;
+  for (let i = 0; i < memberIds.length; i += chunkSize) {
+    const chunk = memberIds.slice(i, i + chunkSize);
+    const results = await Promise.all(
+      chunk.map(async (memberId) => {
+        try {
+          const snap = await getDoc(doc(db, 'members', memberId, 'private', 'contact'));
+          if (snap.exists()) {
+            return { memberId, data: snap.data() as MemberPrivateContact };
+          }
+        } catch {
+          // Ignore missing or restricted individual contact
+        }
+        return null;
+      })
+    );
+    results.forEach((item) => {
+      if (item) map[item.memberId] = item.data;
+    });
+  }
+  return map;
+}
+

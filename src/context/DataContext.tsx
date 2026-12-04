@@ -6,7 +6,9 @@ import {
   AssociationEvent,
   AssociationSettings,
   AuditLog,
+  BackupSettings,
   DEFAULT_ASSOCIATION_SETTINGS,
+  DEFAULT_BACKUP_SETTINGS,
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_PAYMENT_SETTINGS,
   Deposit,
@@ -38,6 +40,7 @@ interface DataContextValue {
   expenseCategories: ExpenseCategory[];
   associationSettings: AssociationSettings;
   paymentSettings: PaymentSettings;
+  backupSettings: BackupSettings;
   auditLogs: AuditLog[];
   staffUsers: UserAccount[];
   snapshot: FinancialSnapshot | null;
@@ -75,6 +78,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
   const [paymentSettings, setPaymentSettings] = useState<PaymentSettings>(
     DEFAULT_PAYMENT_SETTINGS
+  );
+  const [backupSettings, setBackupSettings] = useState<BackupSettings>(
+    DEFAULT_BACKUP_SETTINGS
   );
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [staffUsers, setStaffUsers] = useState<UserAccount[]>([]);
@@ -225,7 +231,10 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         doc(db, 'associationSettings', 'general'),
         (snap) => {
           if (snap.exists()) {
-            setAssociationSettings(snap.data() as AssociationSettings);
+            setAssociationSettings({
+              ...DEFAULT_ASSOCIATION_SETTINGS,
+              ...(snap.data() as AssociationSettings),
+            });
           }
         },
         (err) => handleFirestoreError(err, OperationType.GET, 'associationSettings/general')
@@ -268,10 +277,28 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setNotifications([]);
       setAuditLogs([]);
       setStaffUsers([]);
+      setBackupSettings(DEFAULT_BACKUP_SETTINGS);
       return;
     }
 
     const unsubs: (() => void)[] = [];
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'backupSettings', 'googleSheets'),
+        (snap) => {
+          if (snap.exists()) {
+            setBackupSettings({
+              ...DEFAULT_BACKUP_SETTINGS,
+              ...(snap.data() as BackupSettings),
+            });
+          } else {
+            setBackupSettings(DEFAULT_BACKUP_SETTINGS);
+          }
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, 'backupSettings/googleSheets')
+      )
+    );
 
     unsubs.push(
       onSnapshot(
@@ -358,6 +385,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         expenseCategories,
         associationSettings,
         paymentSettings,
+        backupSettings,
         auditLogs,
         staffUsers,
         snapshot,

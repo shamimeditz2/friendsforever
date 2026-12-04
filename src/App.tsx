@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
+import { GoogleSheetsProvider } from './context/GoogleSheetsContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PublicHeader, PublicRoute } from './components/PublicHeader';
 import { PublicFooter } from './components/PublicFooter';
+import { WhatsAppFloatingButton } from './components/WhatsAppFloatingButton';
 import { HomePage } from './pages/public/HomePage';
 import { AboutPage } from './pages/public/AboutPage';
 import { MembersPage } from './pages/public/MembersPage';
@@ -70,6 +72,7 @@ const AppRouter: React.FC = () => {
       />
       <main className="flex-1">{renderPublicPage()}</main>
       <PublicFooter onNavigate={setPublicRoute} onOpenPortal={() => setMode('portal')} />
+      <WhatsAppFloatingButton />
     </div>
   );
 };
@@ -79,7 +82,9 @@ export default function App() {
     <ErrorBoundary>
       <AuthProvider>
         <DataProvider>
-          <AppRouter />
+          <GoogleSheetsProvider>
+            <AppRouter />
+          </GoogleSheetsProvider>
         </DataProvider>
       </AuthProvider>
     </ErrorBoundary>

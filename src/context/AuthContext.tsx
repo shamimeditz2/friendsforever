@@ -1,12 +1,13 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import {
+  GoogleAuthProvider,
   User,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { auth, db, googleProvider, testConnection } from '../lib/firebase';
+import { auth, createGoogleSheetsProvider, db, googleProvider, testConnection } from '../lib/firebase';
 import {
   BOOTSTRAPPED_OWNER_EMAIL,
   PermissionKey,
@@ -31,11 +32,18 @@ interface AuthContextValue {
   isStaff: boolean;
   hasPermission: (perm: PermissionKey) => boolean;
   signInWithGoogle: () => Promise<void>;
+  connectGoogleSheets: () => Promise<string | null>;
+  getSheetsAccessToken: () => string | null;
+  clearSheetsAccessToken: () => void;
+  sheetsTokenReady: boolean;
   logout: () => Promise<void>;
   claimFirstSuperAdmin: (name: string) => Promise<void>;
   authError: string | null;
   clearAuthError: () => void;
 }
+
+// Strict in-memory token cache (never stored in localStorage/sessionStorage)
+let cachedSheetsAccessToken: string | null = null;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -47,6 +55,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [bootstrap, setBootstrap] = useState<SystemBootstrap | null>(null);
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [sheetsTokenReady, setSheetsTokenReady] = useState(false);
 
   useEffect(() => {
     testConnection().then((ok) => setConnectionOk(ok));
@@ -72,6 +81,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setUser(firebaseUser);
 
       if (!firebaseUser) {
+        cachedSheetsAccessToken = null;
+        setSheetsTokenReady(false);
         setUserProfile(null);
         setAuthReady(true);
         return;
@@ -119,7 +130,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const signInWithGoogle = useCallback(async () => {
     setAuthError(null);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const result = await signInWithPopup(auth, googleProvider);
+      const cred = GoogleAuthProvider.credentialFromResult(result);
+      if (cred?.accessToken) {
+        cachedSheetsAccessToken = cred.accessToken;
+        setSheetsTokenReady(true);
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Sign-in failed.';
       setAuthError(msg);
@@ -127,7 +143,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const connectGoogleSheets = useCallback(async (): Promise<string | null> => {
+    setAuthError(null);
+    try {
+      const provider = createGoogleSheetsProvider(auth.currentUser?.email);
+      const result = await signInWithPopup(auth, provider);
+      const cred = GoogleAuthProvider.credentialFromResult(result);
+      if (!cred?.accessToken) {
+        throw new Error('Could not obtain Google Sheets permission token. Please try again.');
+      }
+      cachedSheetsAccessToken = cred.accessToken;
+      setSheetsTokenReady(true);
+      return cred.accessToken;
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Google Sheets authorization failed.';
+      setAuthError(msg);
+      throw error;
+    }
+  }, []);
+
+  const getSheetsAccessToken = useCallback(() => cachedSheetsAccessToken, []);
+
+  const clearSheetsAccessToken = useCallback(() => {
+    cachedSheetsAccessToken = null;
+    setSheetsTokenReady(false);
+  }, []);
+
   const logout = useCallback(async () => {
+    cachedSheetsAccessToken = null;
+    setSheetsTokenReady(false);
     await signOut(auth);
   }, []);
 
@@ -211,6 +255,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isStaff,
         hasPermission,
         signInWithGoogle,
+        connectGoogleSheets,
+        getSheetsAccessToken,
+        clearSheetsAccessToken,
+        sheetsTokenReady,
         logout,
         claimFirstSuperAdmin,
         authError,

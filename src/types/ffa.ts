@@ -303,11 +303,26 @@ export interface AssociationSettings {
   phone?: string;
   address?: string;
   facebookUrl?: string;
+  whatsappUrl?: string;
+  youtubeUrl?: string;
+  instagramUrl?: string;
   heroHeading?: string;
   heroSubheading?: string;
   aboutText?: string;
   showMemberDirectoryPublic: boolean;
   showFinancialReportsPublic: boolean;
+  updatedBy: string;
+  updatedAt?: unknown;
+}
+
+export interface BackupSettings {
+  spreadsheetId: string;
+  spreadsheetUrl: string;
+  spreadsheetTitle: string;
+  autoSyncEnabled: boolean;
+  lastSyncedAtIso?: string;
+  lastSyncedBy?: string;
+  lastSyncCounts?: string;
   updatedBy: string;
   updatedAt?: unknown;
 }
@@ -380,6 +395,9 @@ export const DEFAULT_ASSOCIATION_SETTINGS: AssociationSettings = {
   phone: '+880 1700-000000',
   address: 'Dhaka, Bangladesh',
   facebookUrl: 'https://facebook.com',
+  whatsappUrl: 'https://chat.whatsapp.com',
+  youtubeUrl: '',
+  instagramUrl: '',
   heroHeading: 'বন্ধুত্ব থেকে মানবতার পথে',
   heroSubheading:
     'এসএসসি ব্যাচ ২০১৭-এর বন্ধুদের সম্মিলিত সামাজিক কল্যাণ ও স্বচ্ছ আর্থিক সহায়তা প্ল্যাটফর্ম। সামর্থ্য অনুযায়ী মাসিক অনুদান দিয়ে মানবতার পাশে দাঁড়ান।',
@@ -403,6 +421,17 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = {
   bankBranch: 'Motijheel Branch, Dhaka',
   instructions:
     'প্রদত্ত বিকাশ, নগদ, রকেট বা ব্যাংক একাউন্টে আপনার সামর্থ্য অনুযায়ী অনুদান পাঠিয়ে ট্রানজেকশন আইডি (TrxID) ও স্ক্রিনশটসহ নিচের ফর্মটি পূরণ করুন। অ্যাডমিন যাচাইয়ের পর স্বয়ংক্রিয়ভাবে রসিদ ও ব্যালেন্স আপডেট হবে।',
+  updatedBy: 'system',
+};
+
+export const DEFAULT_BACKUP_SETTINGS: BackupSettings = {
+  spreadsheetId: '',
+  spreadsheetUrl: '',
+  spreadsheetTitle: '',
+  autoSyncEnabled: false,
+  lastSyncedAtIso: '',
+  lastSyncedBy: '',
+  lastSyncCounts: '',
   updatedBy: 'system',
 };
 

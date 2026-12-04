@@ -3,6 +3,7 @@ import {
   Activity,
   Bell,
   Calendar,
+  CloudUpload,
   FileSpreadsheet,
   FolderKanban,
   Globe,
@@ -37,6 +38,7 @@ import {
 } from './ContentManagers';
 import { RolesAndUsersManager } from './RolesAndUsersManager';
 import { ReportsCenter } from './ReportsCenter';
+import { GoogleSheetsBackupManager } from './GoogleSheetsBackupManager';
 import { AuditLogsViewer } from './AuditLogsViewer';
 import { SettingsPanel } from './SettingsPanel';
 import { markAllNotificationsRead, markNotificationRead } from '../../lib/dbService';
@@ -135,6 +137,12 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
         visible: hasPermission('manage_reports') || isAdmin,
       },
       {
+        id: 'googleSheets',
+        label: 'Google Sheets Backup',
+        icon: <CloudUpload className="w-4 h-4" />,
+        visible: hasPermission('manage_reports') || hasPermission('manage_settings') || isAdmin,
+      },
+      {
         id: 'auditLogs',
         label: 'Audit Logs',
         icon: <ShieldAlert className="w-4 h-4" />,
@@ -188,7 +196,9 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
       case 'moderators':
         return isAdmin ? <RolesAndUsersManager mode="moderators" /> : <DashboardOverview onSelectTab={handleSelectTab} />;
       case 'reports':
-        return <ReportsCenter />;
+        return <ReportsCenter onOpenGoogleSheets={() => handleSelectTab('googleSheets')} />;
+      case 'googleSheets':
+        return <GoogleSheetsBackupManager />;
       case 'auditLogs':
         return isAdmin ? <AuditLogsViewer /> : <DashboardOverview onSelectTab={handleSelectTab} />;
       case 'settings':

@@ -161,3 +161,20 @@ export function sanitizeMediaRef(val: string | undefined, maxLen = 220000): stri
   return '';
 }
 
+export function sanitizeExternalUrl(val: string | undefined, maxLen = 300): string {
+  const raw = (val || '').trim();
+  if (!raw) return '';
+  if (/^(javascript|data|vbscript|file):/i.test(raw)) return '';
+  const candidate = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const parsed = new URL(candidate);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname.includes('.')) {
+      return '';
+    }
+    return parsed.toString().slice(0, maxLen);
+  } catch {
+    return '';
+  }
+}
+
+

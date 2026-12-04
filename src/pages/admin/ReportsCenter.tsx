@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
+import { CloudUpload, Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import { useData } from '../../context/DataContext';
 import {
   computeContributionMatrix,
@@ -34,8 +34,11 @@ const REPORT_LIST: { id: ReportKind; label: string }[] = [
   { id: 'audit_history', label: '10. Audit History' },
 ];
 
-export const ReportsCenter: React.FC = () => {
-  const { members, deposits, expenses, paymentRequests, activities, auditLogs, summary } = useData();
+export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
+  onOpenGoogleSheets,
+}) => {
+  const { members, deposits, expenses, paymentRequests, activities, auditLogs, summary, backupSettings } =
+    useData();
   const { year: curYear } = getDhakaNowParts();
 
   const [reportKind, setReportKind] = useState<ReportKind>('annual_statement');
@@ -274,6 +277,15 @@ export const ReportsCenter: React.FC = () => {
             <Printer className="w-4 h-4" />
             Print
           </button>
+          {onOpenGoogleSheets && (
+            <button
+              onClick={onOpenGoogleSheets}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#D9B65B] text-[#172D25] text-xs font-bold hover:bg-[#c9a54a]"
+            >
+              <CloudUpload className="w-4 h-4" />
+              {backupSettings.autoSyncEnabled ? 'Google Sheets Auto-Backup (ON)' : 'Google Sheets Backup'}
+            </button>
+          )}
         </div>
       </div>
 

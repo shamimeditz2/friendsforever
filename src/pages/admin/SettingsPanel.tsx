@@ -1,8 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Save, ShieldCheck } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Globe, Save, ShieldCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { updateAssociationSettings, updatePaymentSettings } from '../../lib/dbService';
+import { sanitizeExternalUrl } from '../../lib/formatters';
+
+function getReadableError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  try {
+    const parsed = JSON.parse(msg);
+    if (parsed && typeof parsed.error === 'string') return parsed.error;
+  } catch {
+    // Plain error message
+  }
+  return msg || 'Could not save settings. Please try again.';
+}
 
 export const SettingsPanel: React.FC = () => {
   const { user, userProfile, role, hasPermission } = useAuth();
@@ -13,6 +25,7 @@ export const SettingsPanel: React.FC = () => {
   const [savingAssoc, setSavingAssoc] = useState(false);
   const [savingPay, setSavingPay] = useState(false);
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
     setAssocForm(associationSettings);
@@ -36,9 +49,27 @@ export const SettingsPanel: React.FC = () => {
     e.preventDefault();
     setSavingAssoc(true);
     setSavedMsg(null);
+    setErrorMsg(null);
+
+    const urlChecks = [
+      { label: 'Facebook Page URL', value: assocForm.facebookUrl },
+      { label: 'WhatsApp Group URL', value: assocForm.whatsappUrl },
+      { label: 'YouTube URL', value: assocForm.youtubeUrl },
+      { label: 'Instagram URL', value: assocForm.instagramUrl },
+    ];
+    for (const item of urlChecks) {
+      if ((item.value || '').trim() && !sanitizeExternalUrl(item.value)) {
+        setErrorMsg(`Please enter a valid ${item.label} (starting with https://).`);
+        setSavingAssoc(false);
+        return;
+      }
+    }
+
     try {
       await updateAssociationSettings(actor, associationSettings, assocForm);
-      setSavedMsg('General & Privacy settings updated.');
+      setSavedMsg('General, Social Links & Privacy settings updated.');
+    } catch (err) {
+      setErrorMsg(getReadableError(err));
     } finally {
       setSavingAssoc(false);
     }
@@ -48,9 +79,12 @@ export const SettingsPanel: React.FC = () => {
     e.preventDefault();
     setSavingPay(true);
     setSavedMsg(null);
+    setErrorMsg(null);
     try {
       await updatePaymentSettings(actor, paymentSettings, payForm);
       setSavedMsg('Payment account settings updated.');
+    } catch (err) {
+      setErrorMsg(getReadableError(err));
     } finally {
       setSavingPay(false);
     }
@@ -63,14 +97,21 @@ export const SettingsPanel: React.FC = () => {
           Association & Payment Settings · সেটিংস
         </h1>
         <p className="text-xs text-[#172D25]/65 mt-0.5">
-          Configure public branding, contact details, payment accounts, and privacy visibility.
+          Configure public branding, social links, contact details, payment accounts, and privacy visibility.
         </p>
       </div>
 
       {savedMsg && (
         <div className="p-4 rounded-xl bg-[#F3F7F4] border border-[#15966B]/30 text-sm text-[#075B43] font-semibold flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4" />
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
           {savedMsg}
+        </div>
+      )}
+
+      {errorMsg && (
+        <div className="p-4 rounded-xl bg-[#FFF5F5] border border-[#E63946]/30 text-sm text-[#B4232E] font-semibold flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          {errorMsg}
         </div>
       )}
 
@@ -159,6 +200,62 @@ export const SettingsPanel: React.FC = () => {
               onChange={(e) => setAssocForm({ ...assocForm, aboutText: e.target.value })}
               className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm"
             />
+          </div>
+        </div>
+
+        <div className="pt-4 border-t border-[#075B43]/10 space-y-3">
+          <div className="flex items-center gap-2 text-sm font-bold text-[#172D25]">
+            <Globe className="w-4 h-4 text-[#075B43]" />
+            <span>Social Links & WhatsApp Group (Footer + Floating Pop-up)</span>
+          </div>
+          <p className="text-xs text-[#172D25]/60">
+            Leave a link blank to hide that icon from the website. Updating the WhatsApp Group link automatically updates the floating WhatsApp icon across the site.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-semibold mb-1">Facebook Page Link</label>
+              <input
+                type="url"
+                disabled={!canAssoc}
+                placeholder="https://www.facebook.com/yourpage"
+                value={assocForm.facebookUrl || ''}
+                onChange={(e) => setAssocForm({ ...assocForm, facebookUrl: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">WhatsApp Group Link</label>
+              <input
+                type="url"
+                disabled={!canAssoc}
+                placeholder="https://chat.whatsapp.com/..."
+                value={assocForm.whatsappUrl || ''}
+                onChange={(e) => setAssocForm({ ...assocForm, whatsappUrl: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">YouTube Channel Link (Optional)</label>
+              <input
+                type="url"
+                disabled={!canAssoc}
+                placeholder="https://www.youtube.com/@yourchannel"
+                value={assocForm.youtubeUrl || ''}
+                onChange={(e) => setAssocForm({ ...assocForm, youtubeUrl: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-semibold mb-1">Instagram Link (Optional)</label>
+              <input
+                type="url"
+                disabled={!canAssoc}
+                placeholder="https://www.instagram.com/yourhandle"
+                value={assocForm.instagramUrl || ''}
+                onChange={(e) => setAssocForm({ ...assocForm, instagramUrl: e.target.value })}
+                className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm"
+              />
+            </div>
           </div>
         </div>
 

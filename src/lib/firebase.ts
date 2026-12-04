@@ -22,8 +22,22 @@ export const auth = getAuth(app);
 export const storage = getStorage(app);
 storage.maxUploadRetryTime = 3000;
 storage.maxOperationRetryTime = 3000;
+export const GOOGLE_SHEETS_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const;
+
 export const googleProvider = new GoogleAuthProvider();
+GOOGLE_SHEETS_SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+export function createGoogleSheetsProvider(loginHint?: string | null): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  GOOGLE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
+  provider.setCustomParameters(
+    loginHint
+      ? { prompt: 'consent select_account', login_hint: loginHint }
+      : { prompt: 'consent select_account' }
+  );
+  return provider;
+}
 
 export enum OperationType {
   CREATE = 'create',

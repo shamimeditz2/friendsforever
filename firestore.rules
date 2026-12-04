@@ -364,7 +364,7 @@ service cloud.firestore {
 
     function isValidAssociationSettings(data) {
       return data.keys().hasAll(['name', 'shortName', 'tagline', 'batchYear', 'showMemberDirectoryPublic', 'showFinancialReportsPublic', 'updatedBy', 'updatedAt'])
-        && data.keys().hasOnly(['name', 'shortName', 'tagline', 'batchYear', 'logoUrl', 'email', 'phone', 'address', 'facebookUrl', 'heroHeading', 'heroSubheading', 'aboutText', 'showMemberDirectoryPublic', 'showFinancialReportsPublic', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'shortName', 'tagline', 'batchYear', 'logoUrl', 'email', 'phone', 'address', 'facebookUrl', 'whatsappUrl', 'youtubeUrl', 'instagramUrl', 'heroHeading', 'heroSubheading', 'aboutText', 'showMemberDirectoryPublic', 'showFinancialReportsPublic', 'updatedBy', 'updatedAt'])
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && data.shortName is string && data.shortName.size() >= 2 && data.shortName.size() <= 24
         && data.tagline is string && data.tagline.size() <= 200
@@ -374,6 +374,9 @@ service cloud.firestore {
         && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
         && (!('address' in data) || (data.address is string && data.address.size() <= 240))
         && (!('facebookUrl' in data) || (data.facebookUrl is string && data.facebookUrl.size() <= 300))
+        && (!('whatsappUrl' in data) || (data.whatsappUrl is string && data.whatsappUrl.size() <= 300))
+        && (!('youtubeUrl' in data) || (data.youtubeUrl is string && data.youtubeUrl.size() <= 300))
+        && (!('instagramUrl' in data) || (data.instagramUrl is string && data.instagramUrl.size() <= 300))
         && (!('heroHeading' in data) || (data.heroHeading is string && data.heroHeading.size() <= 200))
         && (!('heroSubheading' in data) || (data.heroSubheading is string && data.heroSubheading.size() <= 500))
         && (!('aboutText' in data) || (data.aboutText is string && data.aboutText.size() <= 2000))
@@ -430,6 +433,20 @@ service cloud.firestore {
         && (!('totalContributionsCount' in data) || (data.totalContributionsCount is int && data.totalContributionsCount >= 0))
         && (!('totalExpensesCount' in data) || (data.totalExpensesCount is int && data.totalExpensesCount >= 0))
         && data.updatedBy == request.auth.uid
+        && data.updatedAt == request.time;
+    }
+
+    function isValidBackupSettings(data) {
+      return data.keys().hasAll(['spreadsheetId', 'spreadsheetUrl', 'spreadsheetTitle', 'autoSyncEnabled', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['spreadsheetId', 'spreadsheetUrl', 'spreadsheetTitle', 'autoSyncEnabled', 'lastSyncedAtIso', 'lastSyncedBy', 'lastSyncCounts', 'updatedBy', 'updatedAt'])
+        && data.spreadsheetId is string && data.spreadsheetId.size() <= 150 && data.spreadsheetId.matches('^[a-zA-Z0-9_\\-]*$')
+        && data.spreadsheetUrl is string && data.spreadsheetUrl.size() <= 300
+        && data.spreadsheetTitle is string && data.spreadsheetTitle.size() <= 150
+        && data.autoSyncEnabled is bool
+        && (!('lastSyncedAtIso' in data) || (data.lastSyncedAtIso is string && data.lastSyncedAtIso.size() <= 60))
+        && (!('lastSyncedBy' in data) || (data.lastSyncedBy is string && data.lastSyncedBy.size() <= 120))
+        && (!('lastSyncCounts' in data) || (data.lastSyncCounts is string && data.lastSyncCounts.size() <= 240))
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
         && data.updatedAt == request.time;
     }
 
@@ -805,6 +822,36 @@ service cloud.firestore {
         && snapshotId == 'summary'
         && isStaff()
         && isValidFinancialSnapshot(incoming());
+      allow delete: if false;
+    }
+
+    match /backupSettings/{docId} {
+      allow get: if isValidId(docId) && docId == 'googleSheets' && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(docId)
+        && docId == 'googleSheets'
+        && (isSuperAdmin() || hasPermission('manage_settings') || hasPermission('manage_reports'))
+        && isValidBackupSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(docId)
+        && docId == 'googleSheets'
+        && isStaff()
+        && isValidBackupSettings(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time
+        && (
+          isSuperAdmin() ||
+          hasPermission('manage_settings') ||
+          hasPermission('manage_reports') ||
+          (
+            incoming().spreadsheetId == existing().spreadsheetId &&
+            incoming().spreadsheetUrl == existing().spreadsheetUrl &&
+            incoming().spreadsheetTitle == existing().spreadsheetTitle &&
+            incoming().autoSyncEnabled == existing().autoSyncEnabled &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastSyncedAtIso', 'lastSyncedBy', 'lastSyncCounts', 'updatedBy', 'updatedAt'])
+          )
+        );
       allow delete: if false;
     }
   }

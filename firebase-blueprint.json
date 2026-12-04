@@ -317,6 +317,9 @@
         "phone": { "type": "string", "maxLength": 40 },
         "address": { "type": "string", "maxLength": 240 },
         "facebookUrl": { "type": "string", "maxLength": 300 },
+        "whatsappUrl": { "type": "string", "maxLength": 300 },
+        "youtubeUrl": { "type": "string", "maxLength": 300 },
+        "instagramUrl": { "type": "string", "maxLength": 300 },
         "heroHeading": { "type": "string", "maxLength": 200 },
         "heroSubheading": { "type": "string", "maxLength": 500 },
         "aboutText": { "type": "string", "maxLength": 2000 },
@@ -384,6 +387,23 @@
         "updatedBy": { "type": "string", "maxLength": 128 }
       },
       "required": ["totalApprovedDepositsPoisha", "totalApprovedExpensesPoisha", "availableBalancePoisha", "totalApprovedDeposits", "totalApprovedExpenses", "availableBalance", "updatedAt", "updatedBy"]
+    },
+    "BackupSettings": {
+      "title": "BackupSettings",
+      "description": "Staff-only Google Sheets automatic backup configuration and sync metadata.",
+      "type": "object",
+      "properties": {
+        "spreadsheetId": { "type": "string", "maxLength": 150, "pattern": "^[a-zA-Z0-9_\\-]*$" },
+        "spreadsheetUrl": { "type": "string", "maxLength": 300 },
+        "spreadsheetTitle": { "type": "string", "maxLength": 150 },
+        "autoSyncEnabled": { "type": "boolean" },
+        "lastSyncedAtIso": { "type": "string", "maxLength": 60 },
+        "lastSyncedBy": { "type": "string", "maxLength": 120 },
+        "lastSyncCounts": { "type": "string", "maxLength": 240 },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["spreadsheetId", "spreadsheetUrl", "spreadsheetTitle", "autoSyncEnabled", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
@@ -462,6 +482,10 @@
     "/financialSnapshots/{snapshotId}": {
       "schema": { "$ref": "#/entities/FinancialSnapshot" },
       "description": "Synchronized official financial snapshot."
+    },
+    "/backupSettings/{docId}": {
+      "schema": { "$ref": "#/entities/BackupSettings" },
+      "description": "Google Sheets backup configuration and sync status."
     }
   }
 }
