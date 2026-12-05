@@ -18,6 +18,7 @@ import {
   MONTHS_BN,
   toDateFromFirestore,
 } from '../lib/formatters';
+import { syncFirestorePushSubscriptionsToServer } from '../lib/dbService';
 import {
   dispatchDeviceNotification,
   getBrowserNotificationPermission,
@@ -34,7 +35,11 @@ import {
   rememberSeenAlertKey,
   requestDeviceNotificationPermission,
   saveNotificationPrefs,
+  sendServerTestPush,
   setLastMonthlyRemindedDay,
+  subscribeToWebPush,
+  syncWebPushPreferences,
+  unsubscribeFromWebPush,
 } from '../lib/notificationService';
 
 export interface LiveAlertItem {
@@ -72,8 +77,9 @@ const AlertContext = createContext<AlertContextValue | null>(null);
 const BANNER_DISMISS_KEY = 'ffa17_monthly_banner_dismissed_day_v1';
 
 export const AlertProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { authReady } = useAuth();
+  const { authReady, isStaff, user } = useAuth();
   const { loading: dataLoading, deposits } = useData();
+  const staffPushSyncedRef = useRef(false);
 
   const [supported] = useState<boolean>(() => isNotificationSupported());
   const [permission, setPermission] = useState<NotificationPermissionState>(() =>
@@ -109,14 +115,25 @@ export const AlertProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
   }, []);
 
-  // Register Service Worker on mount
+  // Register Service Worker and ensure active Web Push subscription stays synced
   useEffect(() => {
     registerNotificationServiceWorker().then((reg) => {
       if (getBrowserNotificationPermission() === 'granted' && prefs.enabled) {
         registerPeriodicMonthlySync(reg);
+        void subscribeToWebPush(prefs);
       }
     });
   }, [prefs.enabled]);
+
+  // Restore persisted Firestore push subscriptions onto the server once when staff signs in
+  useEffect(() => {
+    if (!authReady || !isStaff || !user || staffPushSyncedRef.current) return;
+    staffPushSyncedRef.current = true;
+    user
+      .getIdToken()
+      .then((token) => syncFirestorePushSubscriptionsToServer(token))
+      .catch(() => undefined);
+  }, [authReady, isStaff, user]);
 
   // Keep permission state fresh when user returns to tab after changing browser settings
   useEffect(() => {
@@ -338,12 +355,18 @@ export const AlertProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setPrefs(nextPrefs);
     saveNotificationPrefs(nextPrefs);
 
-    await dispatchDeviceNotification({
-      title: '🔔 FFA-17 নোটিফিকেশন চালু হয়েছে',
-      body: 'এখন থেকে নতুন পেমেন্ট, পেমেন্ট অনুমোদন এবং প্রতি মাসের ১–১০ তারিখ অনুদান রিমাইন্ডার পাবেন।',
-      tag: 'ffa-welcome-alert',
-      url: '/',
-    });
+    const pushSubscribed = await subscribeToWebPush(nextPrefs);
+
+    if (pushSubscribed) {
+      await sendServerTestPush().catch(() => false);
+    } else {
+      await dispatchDeviceNotification({
+        title: '🔔 FFA-17 নোটিফিকেশন চালু হয়েছে',
+        body: 'এখন থেকে নতুন পেমেন্ট, পেমেন্ট অনুমোদন এবং প্রতি মাসের ১–১০ তারিখ অনুদান রিমাইন্ডার পাবেন।',
+        tag: 'ffa-welcome-alert',
+        url: '/',
+      });
+    }
 
     // If today is between 1st and 10th, immediately mark/send monthly reminder if applicable
     const nowParts = getDhakaNowParts();
@@ -377,6 +400,7 @@ export const AlertProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
     setPrefs(nextPrefs);
     saveNotificationPrefs(nextPrefs);
+    void unsubscribeFromWebPush(nextPrefs);
   }, [prefs]);
 
   const updatePrefs = useCallback(
@@ -384,6 +408,9 @@ export const AlertProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const next = { ...prefs, ...patch };
       setPrefs(next);
       saveNotificationPrefs(next);
+      if (next.enabled && getBrowserNotificationPermission() === 'granted') {
+        void syncWebPushPreferences(next);
+      }
     },
     [prefs]
   );
@@ -400,6 +427,8 @@ export const AlertProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       createdAtMs: Date.now(),
       read: false,
     });
+    const pushed = await sendServerTestPush();
+    if (pushed) return true;
     return dispatchDeviceNotification({
       title,
       body,

@@ -424,6 +424,24 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["alertId", "type", "memberId", "memberName", "amount", "month", "year", "paymentMethod", "createdAt"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Device Web Push subscription and notification preferences keyed by device-scoped ID and secret.",
+      "type": "object",
+      "properties": {
+        "subId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deviceSecret": { "type": "string", "minLength": 12, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "endpoint": { "type": "string", "minLength": 12, "maxLength": 1000 },
+        "p256dh": { "type": "string", "minLength": 16, "maxLength": 256 },
+        "auth": { "type": "string", "minLength": 8, "maxLength": 128 },
+        "enabled": { "type": "boolean" },
+        "notifyNewPayment": { "type": "boolean" },
+        "notifyPaymentApproved": { "type": "boolean" },
+        "notifyMonthlyReminder": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["subId", "deviceSecret", "endpoint", "p256dh", "auth", "enabled", "notifyNewPayment", "notifyPaymentApproved", "notifyMonthlyReminder", "updatedAt"]
     }
   },
   "firestore": {
@@ -510,6 +528,10 @@
     "/publicAlerts/{alertId}": {
       "schema": { "$ref": "#/entities/PublicAlert" },
       "description": "PII-free live payment submission alerts for opted-in subscribers."
+    },
+    "/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/PushSubscription" },
+      "description": "Device Web Push endpoints and preferences for offline/background push delivery."
     }
   }
 }

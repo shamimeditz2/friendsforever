@@ -467,6 +467,21 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPushSubscription(data) {
+      return data.keys().hasAll(['subId', 'deviceSecret', 'endpoint', 'p256dh', 'auth', 'enabled', 'notifyNewPayment', 'notifyPaymentApproved', 'notifyMonthlyReminder', 'updatedAt'])
+        && data.keys().hasOnly(['subId', 'deviceSecret', 'endpoint', 'p256dh', 'auth', 'enabled', 'notifyNewPayment', 'notifyPaymentApproved', 'notifyMonthlyReminder', 'updatedAt'])
+        && isValidId(data.subId) && data.subId.size() >= 8 && data.subId.size() <= 128
+        && data.deviceSecret is string && data.deviceSecret.size() >= 12 && data.deviceSecret.size() <= 128 && data.deviceSecret.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.endpoint is string && data.endpoint.size() >= 12 && data.endpoint.size() <= 1000 && data.endpoint[0:8] == 'https://'
+        && data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 256
+        && data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 128
+        && data.enabled is bool
+        && data.notifyNewPayment is bool
+        && data.notifyPaymentApproved is bool
+        && data.notifyMonthlyReminder is bool
+        && data.updatedAt == request.time;
+    }
+
     // =========================================================
     // COLLECTION MATCH RULES
     // =========================================================
@@ -557,18 +572,33 @@ service cloud.firestore {
         && incoming().approvedAt == request.time
         && exists(/databases/$(database)/documents/members/$(incoming().memberId));
       allow update: if isValidId(depositId)
-        && hasPermission('manage_finances')
         && isValidDeposit(incoming())
-        && existing().status == 'approved'
-        && incoming().status == 'reversed'
         && incoming().depositId == existing().depositId
-        && incoming().memberId == existing().memberId
-        && incoming().amount == existing().amount
-        && incoming().amountPoisha == existing().amountPoisha
-        && incoming().transactionId == existing().transactionId
         && incoming().createdAt == existing().createdAt
         && incoming().createdBy == existing().createdBy
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks']);
+        && (
+          (
+            hasPermission('manage_finances')
+            && existing().status == 'approved'
+            && incoming().status == 'reversed'
+            && incoming().memberId == existing().memberId
+            && incoming().amount == existing().amount
+            && incoming().amountPoisha == existing().amountPoisha
+            && incoming().transactionId == existing().transactionId
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'remarks'])
+          ) || (
+            (isAdmin() || hasPermission('manage_finances'))
+            && incoming().idempotencyKey == existing().idempotencyKey
+            && incoming().status == existing().status
+            && incoming().isReversal == existing().isReversal
+            && incoming().createdByName == existing().createdByName
+            && incoming().approvedAt == existing().approvedAt
+            && incoming().approvedBy == existing().approvedBy
+            && incoming().approvedByName == existing().approvedByName
+            && exists(/databases/$(database)/documents/members/$(incoming().memberId))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberId', 'memberName', 'amount', 'amountPoisha', 'month', 'year', 'type', 'paymentMethod', 'transactionId', 'remarks'])
+          )
+        );
       allow delete: if isValidId(depositId) && (isAdmin() || hasPermission('manage_finances'));
     }
 
@@ -576,7 +606,7 @@ service cloud.firestore {
       allow get: if isValidId(txKey) && isStaff();
       allow list: if false;
       allow create: if isValidId(txKey)
-        && (hasPermission('add_deposits') || hasPermission('approve_payments'))
+        && (isAdmin() || hasPermission('add_deposits') || hasPermission('approve_payments') || hasPermission('manage_finances'))
         && isValidUsedTransaction(incoming())
         && incoming().txKey == txKey
         && existsAfter(/databases/$(database)/documents/deposits/$(incoming().depositId));
@@ -882,6 +912,19 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/members/$(incoming().memberId));
       allow update: if false;
       allow delete: if isValidId(alertId) && isAdmin();
+    }
+
+    match /pushSubscriptions/{subId} {
+      allow get: if isValidId(subId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(subId)
+        && isValidPushSubscription(incoming())
+        && incoming().subId == subId;
+      allow update: if isValidId(subId)
+        && isValidPushSubscription(incoming())
+        && incoming().subId == existing().subId
+        && incoming().deviceSecret == existing().deviceSecret;
+      allow delete: if isValidId(subId) && isStaff();
     }
   }
 }

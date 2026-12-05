@@ -1,9 +1,9 @@
 import React, { useMemo, useState } from 'react';
-import { FileText, Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Edit2, FileText, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { ContributionType, Deposit, PaymentMethod } from '../../types/ffa';
-import { createDirectDeposit, deleteDeposit, reverseDeposit } from '../../lib/dbService';
+import { createDirectDeposit, deleteDeposit, reverseDeposit, updateDeposit } from '../../lib/dbService';
 import { computeContributionMatrix } from '../../lib/financialService';
 import { formatBDT, formatDhakaDateTime, getDhakaNowParts, MONTHS_BN, MONTHS_SHORT_EN } from '../../lib/formatters';
 import { formatReadableError } from '../../lib/uploadService';
@@ -19,6 +19,7 @@ export const DepositsManager: React.FC = () => {
   const [selectedMonth, setSelectedMonth] = useState(curMonth);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingDeposit, setEditingDeposit] = useState<Deposit | null>(null);
   const [receiptDeposit, setReceiptDeposit] = useState<Deposit | null>(null);
   const [reverseTarget, setReverseTarget] = useState<Deposit | null>(null);
   const [reverseReason, setReverseReason] = useState('');
@@ -38,6 +39,7 @@ export const DepositsManager: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
 
   const canAdd = hasPermission('add_deposits');
+  const canEdit = isAdmin || hasPermission('manage_finances');
   const canReverse = hasPermission('manage_finances');
   const canDelete = isAdmin || hasPermission('manage_finances');
 
@@ -72,7 +74,35 @@ export const DepositsManager: React.FC = () => {
     };
   }, [members, deposits, selectedYear, selectedMonth]);
 
-  const handleCreate = async (e: React.FormEvent) => {
+  const openCreateModal = () => {
+    setEditingDeposit(null);
+    setError(null);
+    setMemberId('');
+    setAmount('');
+    setMonth(curMonth);
+    setYear(curYear);
+    setType('Monthly Contribution');
+    setPaymentMethod('bKash');
+    setTransactionId('');
+    setRemarks('');
+    setModalOpen(true);
+  };
+
+  const openEditModal = (d: Deposit) => {
+    setEditingDeposit(d);
+    setError(null);
+    setMemberId(d.memberId);
+    setAmount(String(d.amount));
+    setMonth(d.month);
+    setYear(d.year);
+    setType(d.type);
+    setPaymentMethod(d.paymentMethod);
+    setTransactionId(d.transactionId);
+    setRemarks(d.remarks || '');
+    setModalOpen(true);
+  };
+
+  const handleSaveDeposit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
     const m = members.find((item) => item.memberId === memberId);
@@ -87,23 +117,44 @@ export const DepositsManager: React.FC = () => {
     }
     setSaving(true);
     try {
-      await createDirectDeposit(actor, {
-        memberId: m.memberId,
-        memberName: m.name,
-        amount: numAmt,
-        month,
-        year,
-        type,
-        paymentMethod,
-        transactionId: transactionId.trim(),
-        remarks: remarks.trim(),
-      });
+      if (editingDeposit) {
+        await updateDeposit(actor, editingDeposit, {
+          memberId: m.memberId,
+          memberName: m.name,
+          amount: numAmt,
+          month,
+          year,
+          type,
+          paymentMethod,
+          transactionId: transactionId.trim(),
+          remarks: remarks.trim(),
+        });
+      } else {
+        await createDirectDeposit(actor, {
+          memberId: m.memberId,
+          memberName: m.name,
+          amount: numAmt,
+          month,
+          year,
+          type,
+          paymentMethod,
+          transactionId: transactionId.trim(),
+          remarks: remarks.trim(),
+        });
+      }
       setModalOpen(false);
+      setEditingDeposit(null);
       setAmount('');
       setTransactionId('');
       setRemarks('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create deposit.');
+      setError(
+        err instanceof Error
+          ? err.message
+          : editingDeposit
+            ? 'Failed to update deposit.'
+            : 'Failed to create deposit.'
+      );
     } finally {
       setSaving(false);
     }
@@ -153,7 +204,7 @@ export const DepositsManager: React.FC = () => {
         </div>
         {canAdd && (
           <button
-            onClick={() => setModalOpen(true)}
+            onClick={openCreateModal}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#075B43] text-white text-sm font-semibold hover:bg-[#15966B] whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
@@ -277,6 +328,16 @@ export const DepositsManager: React.FC = () => {
                           <FileText className="w-3.5 h-3.5" />
                           Receipt
                         </button>
+                        {canEdit && d.status === 'approved' && (
+                          <button
+                            onClick={() => openEditModal(d)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#075B43]/25 text-xs font-medium text-[#075B43] hover:bg-[#F3F7F4]"
+                            title="Edit Deposit"
+                          >
+                            <Edit2 className="w-3.5 h-3.5" />
+                            Edit
+                          </button>
+                        )}
                         {canReverse && d.status === 'approved' && (
                           <button
                             onClick={() => setReverseTarget(d)}
@@ -390,18 +451,28 @@ export const DepositsManager: React.FC = () => {
         </div>
       )}
 
-      {/* Direct Deposit Modal */}
+      {/* Direct Deposit / Edit Deposit Modal */}
       {modalOpen && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 sm:p-8 space-y-5">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-xl font-bold text-[#172D25]">Record Official Deposit</h2>
-              <button onClick={() => setModalOpen(false)} className="p-2 rounded-xl hover:bg-[#F3F7F4]">
+              <h2 className="font-display text-xl font-bold text-[#172D25]">
+                {editingDeposit
+                  ? `Edit Deposit (${editingDeposit.depositId})`
+                  : 'Record Official Deposit'}
+              </h2>
+              <button
+                onClick={() => {
+                  setModalOpen(false);
+                  setEditingDeposit(null);
+                }}
+                className="p-2 rounded-xl hover:bg-[#F3F7F4]"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
             {error && <p className="text-xs text-red-700 bg-red-50 rounded-xl p-3">{error}</p>}
-            <form onSubmit={handleCreate} className="space-y-4">
+            <form onSubmit={handleSaveDeposit} className="space-y-4">
               <div>
                 <label className="block text-xs font-semibold mb-1">Member *</label>
                 <select
@@ -412,7 +483,7 @@ export const DepositsManager: React.FC = () => {
                 >
                   <option value="">-- Select Member --</option>
                   {members
-                    .filter((m) => m.status === 'active')
+                    .filter((m) => m.status === 'active' || m.memberId === memberId)
                     .map((m) => (
                       <option key={m.memberId} value={m.memberId}>
                         {m.memberId} · {m.name}
@@ -514,7 +585,10 @@ export const DepositsManager: React.FC = () => {
               <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setModalOpen(false)}
+                  onClick={() => {
+                    setModalOpen(false);
+                    setEditingDeposit(null);
+                  }}
                   className="px-4 py-2 rounded-xl border border-[#075B43]/20 text-sm"
                 >
                   Cancel
@@ -524,7 +598,13 @@ export const DepositsManager: React.FC = () => {
                   disabled={saving}
                   className="px-5 py-2 rounded-xl bg-[#075B43] text-white text-sm font-semibold hover:bg-[#15966B]"
                 >
-                  {saving ? 'Recording...' : 'Save Approved Deposit'}
+                  {saving
+                    ? editingDeposit
+                      ? 'Saving Changes...'
+                      : 'Recording...'
+                    : editingDeposit
+                      ? 'Save Changes'
+                      : 'Save Approved Deposit'}
                 </button>
               </div>
             </form>

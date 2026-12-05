@@ -38,6 +38,7 @@ import {
   PaymentRequestTracker,
   PaymentSettings,
   PermissionKey,
+  PushSubscriptionDoc,
   SocialActivity,
   UserAccount,
   UserRole,
@@ -623,6 +624,7 @@ export async function submitPaymentRequest(input: {
 
   try {
     await batch.commit();
+    triggerServerWebPush({ kind: 'payment_submitted', alertId });
     return { requestId, referenceCode };
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `paymentRequests/${requestId}`);
@@ -728,6 +730,7 @@ export async function approvePaymentRequest(
       recalculateAndWriteSnapshot(actor.uid),
       markNotificationsByRelatedIdRead(req.requestId, actor.uid),
     ]);
+    triggerServerWebPush({ kind: 'payment_approved', depositId });
     return depositId;
   } catch (error) {
     if (error instanceof Error && (error.message.includes('Duplicate Transaction') || error.message.includes('already been processed'))) {
@@ -921,10 +924,119 @@ export async function createDirectDeposit(
     });
 
     await recalculateAndWriteSnapshot(actor.uid);
+    triggerServerWebPush({ kind: 'payment_approved', depositId });
     return depositId;
   } catch (error) {
     if (error instanceof Error && error.message.includes('Duplicate Transaction')) throw error;
     handleFirestoreError(error, OperationType.CREATE, `deposits/${depositId}`);
+  }
+}
+
+export async function updateDeposit(
+  actor: ActorInfo,
+  previous: Deposit,
+  input: {
+    memberId: string;
+    memberName: string;
+    amount: number;
+    month: number;
+    year: number;
+    type: ContributionType;
+    paymentMethod: PaymentMethod;
+    transactionId: string;
+    remarks?: string;
+  }
+): Promise<void> {
+  const amountPoisha = toPoisha(input.amount);
+  if (amountPoisha <= 0) throw new Error('Amount must be greater than zero.');
+
+  const cleanTxId = sanitizeText(input.transactionId || `CASH-${previous.depositId}`, 100);
+  if (cleanTxId.length < 2) throw new Error('Transaction ID must be at least 2 characters.');
+
+  const oldTxKey = buildTxKey(previous.paymentMethod, previous.transactionId);
+  const newTxKey = buildTxKey(input.paymentMethod, cleanTxId);
+  const txKeyChanged = newTxKey !== oldTxKey;
+
+  const updatedFields = {
+    memberId: sanitizeText(input.memberId, 32),
+    memberName: sanitizeText(input.memberName, 120),
+    amount: fromPoisha(amountPoisha),
+    amountPoisha,
+    month: input.month,
+    year: input.year,
+    type: input.type,
+    paymentMethod: input.paymentMethod,
+    transactionId: cleanTxId,
+    remarks: sanitizeText(input.remarks || '', 500),
+  };
+
+  const audit = buildAuditEntry(
+    actor,
+    'UPDATE_DEPOSIT',
+    'deposits',
+    previous.depositId,
+    {
+      memberId: previous.memberId,
+      memberName: previous.memberName,
+      amount: previous.amount,
+      month: previous.month,
+      year: previous.year,
+      type: previous.type,
+      paymentMethod: previous.paymentMethod,
+      transactionId: previous.transactionId,
+      remarks: previous.remarks || '',
+    },
+    updatedFields
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const depositRef = doc(db, 'deposits', previous.depositId);
+      const depSnap = await tx.get(depositRef);
+      if (!depSnap.exists()) {
+        throw new Error('Deposit record no longer exists.');
+      }
+
+      if (txKeyChanged && input.paymentMethod !== 'Cash') {
+        const newUsedRef = doc(db, 'usedTransactions', newTxKey);
+        const existingTx = await tx.get(newUsedRef);
+        if (existingTx.exists()) {
+          throw new Error(
+            `Duplicate Transaction ID blocked: ${input.paymentMethod} (${cleanTxId}) already exists.`
+          );
+        }
+      }
+
+      tx.update(depositRef, updatedFields);
+
+      if (txKeyChanged) {
+        if (/^[a-zA-Z0-9_-]{2,128}$/.test(oldTxKey)) {
+          tx.delete(doc(db, 'usedTransactions', oldTxKey));
+        }
+        if (/^[a-zA-Z0-9_-]{2,128}$/.test(newTxKey)) {
+          tx.set(doc(db, 'usedTransactions', newTxKey), {
+            txKey: newTxKey,
+            paymentMethod: input.paymentMethod,
+            transactionId: cleanTxId,
+            depositId: previous.depositId,
+            createdBy: actor.uid,
+            createdAt: serverTimestamp(),
+          });
+        }
+      }
+
+      tx.set(doc(db, 'auditLogs', audit.id), audit.payload);
+    });
+
+    await recalculateAndWriteSnapshot(actor.uid);
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message.includes('Duplicate Transaction') || error.message.includes('no longer exists'))
+    ) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, `deposits/${previous.depositId}`);
   }
 }
 
@@ -1852,4 +1964,35 @@ export async function fetchMembersPrivateContactsMap(
   }
   return map;
 }
+
+function triggerServerWebPush(
+  payload: { kind: 'payment_submitted'; alertId: string } | { kind: 'payment_approved'; depositId: string }
+): void {
+  if (typeof fetch !== 'function') return;
+  void fetch('/api/push/notify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  }).catch(() => undefined);
+}
+
+export async function syncFirestorePushSubscriptionsToServer(idToken: string): Promise<void> {
+  if (!idToken) return;
+  try {
+    const snap = await getDocs(collection(db, 'pushSubscriptions'));
+    if (snap.empty) return;
+    const subscriptions = snap.docs.map((d) => d.data() as PushSubscriptionDoc);
+    await fetch('/api/push/sync-subscriptions', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ subscriptions }),
+    });
+  } catch {
+    // Silent background restore
+  }
+}
+
 

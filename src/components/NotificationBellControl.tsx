@@ -262,7 +262,7 @@ export const NotificationBellControl: React.FC<NotificationBellControlProps> = (
               <p className="text-[10px] text-[#172D25]/55 flex items-start gap-1.5 pt-1 border-t border-[#075B43]/10">
                 <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#075B43]" />
                 <span>
-                  সাইট খোলা থাকলে, ব্যাকগ্রাউন্ড ট্যাবে থাকলে বা ইনস্টলকৃত অ্যাপ হিসেবে চালু থাকলে ফোনে তাৎক্ষণিক অ্যালার্ট পাবেন।
+                  একবার চালু করলে ওয়েবসাইট বা ব্রাউজার বন্ধ থাকলেও (অ্যাপ ব্যাকগ্রাউন্ডে না থাকলেও) ইন্টারনেট সংযোগ থাকলেই আপনার ডিভাইসে পুশ নোটিফিকেশন পৌঁছাবে।
                 </span>
               </p>
             </div>

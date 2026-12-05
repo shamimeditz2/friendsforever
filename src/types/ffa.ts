@@ -321,6 +321,19 @@ export interface PublicAlert {
   createdAt?: unknown;
 }
 
+export interface PushSubscriptionDoc {
+  subId: string;
+  deviceSecret: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  enabled: boolean;
+  notifyNewPayment: boolean;
+  notifyPaymentApproved: boolean;
+  notifyMonthlyReminder: boolean;
+  updatedAt?: unknown;
+}
+
 export interface ExpenseCategory {
   categoryId: string;
   name: string;

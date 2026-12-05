@@ -1,0 +1,31 @@
+{
+  "id": "/",
+  "name": "Friends Forever Association (FFA-17)",
+  "short_name": "FFA-17",
+  "description": "Friends Forever Association (FFA-17) — SSC Batch 2017 Social Welfare & Financial Management Platform.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#075B43",
+  "background_color": "#F3F7F4",
+  "icons": [
+    {
+      "src": "/pwa-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}
