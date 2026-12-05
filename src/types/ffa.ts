@@ -378,6 +378,41 @@ export interface BackupSettings {
   updatedAt?: unknown;
 }
 
+export interface DriveFileRecord {
+  recordId: string;
+  driveFileId: string;
+  folderId: string;
+  folderName: string;
+  category: string;
+  fileName: string;
+  mimeType: string;
+  fileSize: number;
+  sha256: string;
+  isPrivate: boolean;
+  previewUrl: string;
+  uploadedBy: string;
+  uploadedByName: string;
+  uploadDate: string;
+  relatedEntityType?: string;
+  relatedEntityId?: string;
+  status: 'active' | 'deleted';
+  deletedBy?: string;
+  deletedAt?: unknown;
+  createdAt?: unknown;
+}
+
+export interface DriveOrganizationConfig {
+  accountEmail: string;
+  rootFolderId: string;
+  rootFolderName: string;
+  subfolders: Record<string, string>;
+  quotaLimitBytes?: number;
+  quotaUsageBytes?: number;
+  updatedBy: string;
+  updatedByName: string;
+  updatedAt?: unknown;
+}
+
 export interface PaymentSettings {
   bkashNumber: string;
   bkashType?: string;

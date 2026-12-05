@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   FolderKanban,
   Globe,
+  HardDrive,
   Image as ImageIcon,
   LayoutDashboard,
   LogOut,
@@ -40,6 +41,7 @@ import {
 import { RolesAndUsersManager } from './RolesAndUsersManager';
 import { ReportsCenter } from './ReportsCenter';
 import { GoogleSheetsBackupManager } from './GoogleSheetsBackupManager';
+import { DriveStorageManager } from './DriveStorageManager';
 import { AuditLogsViewer } from './AuditLogsViewer';
 import { SettingsPanel } from './SettingsPanel';
 import { markAllNotificationsRead, markNotificationRead } from '../../lib/dbService';
@@ -145,6 +147,12 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
         visible: hasPermission('manage_reports') || hasPermission('manage_settings') || isAdmin,
       },
       {
+        id: 'driveStorage',
+        label: 'Drive Storage',
+        icon: <HardDrive className="w-4 h-4" />,
+        visible: true,
+      },
+      {
         id: 'auditLogs',
         label: 'Audit Logs',
         icon: <ShieldAlert className="w-4 h-4" />,
@@ -201,6 +209,8 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
         return <ReportsCenter onOpenGoogleSheets={() => handleSelectTab('googleSheets')} />;
       case 'googleSheets':
         return <GoogleSheetsBackupManager />;
+      case 'driveStorage':
+        return <DriveStorageManager />;
       case 'auditLogs':
         return isAdmin ? <AuditLogsViewer /> : <DashboardOverview onSelectTab={handleSelectTab} />;
       case 'settings':

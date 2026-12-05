@@ -27,6 +27,8 @@ import {
   DEFAULT_MODERATOR_PERMISSIONS,
   DEFAULT_PAYMENT_SETTINGS,
   Deposit,
+  DriveFileRecord,
+  DriveOrganizationConfig,
   Expense,
   ExpenseCategory,
   GalleryAlbum,
@@ -1995,4 +1997,231 @@ export async function syncFirestorePushSubscriptionsToServer(idToken: string): P
   }
 }
 
+// =========================================================
+// 8. GOOGLE DRIVE STORAGE METADATA & AUDIT TRACKING
+// =========================================================
+export async function saveDriveOrganizationConfig(
+  actor: ActorInfo,
+  input: {
+    accountEmail: string;
+    rootFolderId: string;
+    rootFolderName: string;
+    subfolders: Record<string, string>;
+    quotaLimitBytes?: number;
+    quotaUsageBytes?: number;
+  }
+): Promise<void> {
+  const batch = writeBatch(db);
+  const payload: Record<string, unknown> = {
+    accountEmail: sanitizeText(input.accountEmail, 180),
+    rootFolderId: sanitizeText(input.rootFolderId, 128),
+    rootFolderName: sanitizeText(input.rootFolderName, 120),
+    subfolders: input.subfolders,
+    updatedBy: actor.uid,
+    updatedByName: sanitizeText(actor.name || actor.email || 'Staff', 120),
+    updatedAt: serverTimestamp(),
+  };
+  if (typeof input.quotaLimitBytes === 'number' && Number.isFinite(input.quotaLimitBytes)) {
+    payload.quotaLimitBytes = Math.max(0, Math.round(input.quotaLimitBytes));
+  }
+  if (typeof input.quotaUsageBytes === 'number' && Number.isFinite(input.quotaUsageBytes)) {
+    payload.quotaUsageBytes = Math.max(0, Math.round(input.quotaUsageBytes));
+  }
+
+  batch.set(doc(db, 'driveConfig', 'organization'), payload);
+
+  const audit = buildAuditEntry(
+    actor,
+    'CONFIGURE_GOOGLE_DRIVE',
+    'driveConfig',
+    'organization',
+    null,
+    {
+      accountEmail: payload.accountEmail,
+      rootFolderId: payload.rootFolderId,
+      rootFolderName: payload.rootFolderName,
+    }
+  );
+  batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'driveConfig/organization');
+  }
+}
+
+export async function recordDriveFileMetadata(
+  actor: ActorInfo,
+  input: {
+    driveFileId: string;
+    folderId: string;
+    folderName: string;
+    category: string;
+    fileName: string;
+    mimeType: string;
+    fileSize: number;
+    sha256: string;
+    isPrivate: boolean;
+    previewUrl: string;
+    uploadDate: string;
+    relatedEntityType?: string;
+    relatedEntityId?: string;
+  }
+): Promise<string> {
+  const recordId = generateId('DRV');
+  const batch = writeBatch(db);
+  const payload: DriveFileRecord = {
+    recordId,
+    driveFileId: sanitizeText(input.driveFileId, 128),
+    folderId: sanitizeText(input.folderId, 128),
+    folderName: sanitizeText(input.folderName, 80),
+    category: sanitizeText(input.category, 60),
+    fileName: sanitizeText(input.fileName, 160),
+    mimeType: sanitizeText(input.mimeType, 120),
+    fileSize: Math.max(1, Math.round(input.fileSize)),
+    sha256: sanitizeText(input.sha256, 128),
+    isPrivate: Boolean(input.isPrivate),
+    previewUrl: sanitizeText(input.previewUrl, 300),
+    uploadedBy: actor.uid,
+    uploadedByName: sanitizeText(actor.name || actor.email || 'Staff', 120),
+    uploadDate: sanitizeText(input.uploadDate, 40),
+    status: 'active',
+    createdAt: serverTimestamp(),
+  };
+
+  if (input.relatedEntityType?.trim()) {
+    payload.relatedEntityType = sanitizeText(input.relatedEntityType, 60);
+  }
+  if (input.relatedEntityId?.trim()) {
+    payload.relatedEntityId = sanitizeText(input.relatedEntityId, 128);
+  }
+
+  batch.set(doc(db, 'driveFiles', recordId), payload);
+
+  const audit = buildAuditEntry(
+    actor,
+    'UPLOAD_DRIVE_FILE',
+    'driveFiles',
+    recordId,
+    null,
+    {
+      driveFileId: payload.driveFileId,
+      folderName: payload.folderName,
+      category: payload.category,
+      fileName: payload.fileName,
+      fileSize: payload.fileSize,
+      isPrivate: payload.isPrivate,
+      relatedEntityId: payload.relatedEntityId || '',
+    }
+  );
+  batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
+
+  try {
+    await batch.commit();
+    return recordId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `driveFiles/${recordId}`);
+  }
+}
+
+export async function recordDriveFileAuditAction(
+  actor: ActorInfo,
+  action: 'PREVIEW_DRIVE_FILE' | 'DOWNLOAD_DRIVE_FILE',
+  record: { recordId: string; driveFileId: string; fileName: string; category: string }
+): Promise<void> {
+  try {
+    const audit = buildAuditEntry(actor, action, 'driveFiles', record.recordId, null, {
+      driveFileId: record.driveFileId,
+      fileName: record.fileName,
+      category: record.category,
+    });
+    await setDoc(doc(db, 'auditLogs', audit.id), audit.payload);
+  } catch {
+    // Non-blocking audit log write
+  }
+}
+
+export async function markDriveFileDeletedInFirestore(
+  actor: ActorInfo,
+  record: DriveFileRecord,
+  reason?: string
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'driveFiles', record.recordId), {
+    status: 'deleted',
+    deletedBy: actor.uid,
+    deletedAt: serverTimestamp(),
+  });
+
+  // Clean up non-financial media display references safely while keeping financial & audit history intact
+  if (record.relatedEntityId && record.relatedEntityType === 'member') {
+    const memberRef = doc(db, 'members', record.relatedEntityId);
+    const snap = await getDoc(memberRef).catch(() => null);
+    if (snap?.exists() && String(snap.data().photoURL || '').includes(record.driveFileId)) {
+      batch.update(memberRef, { photoURL: '', updatedAt: serverTimestamp() });
+    }
+  } else if (record.relatedEntityId && record.relatedEntityType === 'event') {
+    const eventRef = doc(db, 'events', record.relatedEntityId);
+    const snap = await getDoc(eventRef).catch(() => null);
+    if (snap?.exists() && String(snap.data().coverImage || '').includes(record.driveFileId)) {
+      batch.update(eventRef, { coverImage: '', updatedAt: serverTimestamp() });
+    }
+  } else if (record.relatedEntityId && record.relatedEntityType === 'activity') {
+    const actRef = doc(db, 'activities', record.relatedEntityId);
+    const snap = await getDoc(actRef).catch(() => null);
+    if (snap?.exists() && String(snap.data().coverImage || '').includes(record.driveFileId)) {
+      batch.update(actRef, { coverImage: '', updatedAt: serverTimestamp() });
+    }
+  }
+
+  const audit = buildAuditEntry(
+    actor,
+    'DELETE_DRIVE_FILE',
+    'driveFiles',
+    record.recordId,
+    {
+      driveFileId: record.driveFileId,
+      fileName: record.fileName,
+      folderName: record.folderName,
+      category: record.category,
+      fileSize: record.fileSize,
+    },
+    { status: 'deleted' },
+    reason || 'Deleted by authorized staff; financial and approval audit logs preserved.'
+  );
+  batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `driveFiles/${record.recordId}`);
+  }
+}
+
+export async function migratePaymentRequestScreenshotToDrive(
+  actor: ActorInfo,
+  req: PaymentRequest,
+  drivePreviewUrl: string
+): Promise<void> {
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'paymentRequests', req.requestId), {
+    screenshotURL: sanitizeMediaRef(drivePreviewUrl, 300),
+  });
+  const audit = buildAuditEntry(
+    actor,
+    'SYNC_PAYMENT_SCREENSHOT_TO_DRIVE',
+    'paymentRequests',
+    req.requestId,
+    { hadInlineScreenshot: Boolean(req.screenshotURL?.startsWith('data:')) },
+    { screenshotURL: drivePreviewUrl }
+  );
+  batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `paymentRequests/${req.requestId}`);
+  }
+}
 

@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCircle2,
+  CloudUpload,
   Copy,
   ExternalLink,
   MessageCircle,
@@ -17,9 +18,14 @@ import {
   approvePaymentRequest,
   deletePaymentRequest,
   fetchPaymentRequestById,
+  migratePaymentRequestScreenshotToDrive,
+  recordDriveFileMetadata,
   rejectPaymentRequest,
 } from '../../lib/dbService';
+import { ensureDriveFoldersApi, uploadFileToDriveApi } from '../../lib/driveClient';
+import { DRIVE_CATEGORY_SPECS } from '../../lib/driveConstants';
 import { formatReadableError } from '../../lib/uploadService';
+import { SecureDrivePreviewModal, SecurePreviewTarget } from '../../components/SecureDrivePreviewModal';
 import { formatBDT, formatDhakaDateTime, MONTHS_SHORT_EN } from '../../lib/formatters';
 import {
   buildApprovedPaymentWhatsAppMessage,
@@ -39,16 +45,18 @@ interface ApprovedNotificationBanner {
 }
 
 export const PaymentRequestsManager: React.FC = () => {
-  const { user, userProfile, role, isAdmin, hasPermission } = useAuth();
-  const { paymentRequests } = useData();
+  const { user, userProfile, role, isAdmin, hasPermission, connectGoogleDrive, getDriveAccessToken } =
+    useAuth();
+  const { paymentRequests, driveConfig } = useData();
 
   const [statusTab, setStatusTab] = useState<'pending' | 'approved' | 'rejected'>('pending');
   const [processingId, setProcessingId] = useState<string | null>(null);
+  const [syncingShotId, setSyncingShotId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [rejectTarget, setRejectTarget] = useState<PaymentRequest | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<PaymentRequest | null>(null);
-  const [previewImg, setPreviewImg] = useState<string | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<SecurePreviewTarget | null>(null);
 
   const [approvedBanner, setApprovedBanner] = useState<ApprovedNotificationBanner | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -161,6 +169,69 @@ export const PaymentRequestsManager: React.FC = () => {
       setDeleteTarget(null);
     } finally {
       setProcessingId(null);
+    }
+  };
+
+  const handleSyncRowScreenshotToDrive = async (req: PaymentRequest) => {
+    if (!req.screenshotURL?.startsWith('data:image/')) return;
+    setActionError(null);
+    setSyncingShotId(req.requestId);
+    try {
+      let token = getDriveAccessToken();
+      if (!token) {
+        const res = await connectGoogleDrive(driveConfig?.accountEmail || undefined);
+        token = res?.accessToken || null;
+      }
+      if (!token) throw new Error('Organizational Google Drive connection required.');
+
+      let folderId = driveConfig?.subfolders?.['02_Payment_Screenshots'];
+      if (!folderId) {
+        const ensured = await ensureDriveFoldersApi(token);
+        folderId = ensured.subfolders['02_Payment_Screenshots'];
+      }
+
+      const res = await fetch(req.screenshotURL);
+      const blob = await res.blob();
+      if (blob.size > DRIVE_CATEGORY_SPECS.payment_screenshot.maxBytes) {
+        throw new Error('Screenshot exceeds strict 300 KB limit.');
+      }
+      const mimeType = blob.type || 'image/jpeg';
+      const ext = mimeType.includes('webp') ? 'webp' : mimeType.includes('png') ? 'png' : 'jpg';
+      const fileName = `Payment_${req.referenceCode}_${req.memberId}.${ext}`;
+
+      const uploaded = await uploadFileToDriveApi({
+        blob,
+        fileName,
+        mimeType,
+        category: 'payment_screenshot',
+        driveAccessToken: token,
+        folderId,
+        relatedEntityType: 'paymentRequest',
+        relatedEntityId: req.requestId,
+        allowDuplicate: true,
+      });
+
+      await recordDriveFileMetadata(actor, {
+        driveFileId: uploaded.driveFileId,
+        folderId: uploaded.folderId,
+        folderName: uploaded.folderName,
+        category: uploaded.category,
+        fileName: uploaded.fileName,
+        mimeType: uploaded.mimeType,
+        fileSize: uploaded.fileSize,
+        sha256: uploaded.sha256,
+        isPrivate: true,
+        previewUrl: uploaded.previewUrl,
+        uploadDate: uploaded.uploadDateIso,
+        relatedEntityType: 'paymentRequest',
+        relatedEntityId: req.requestId,
+      });
+
+      await migratePaymentRequestScreenshotToDrive(actor, req, uploaded.previewUrl);
+    } catch (err) {
+      setActionError(formatReadableError(err, 'Could not move screenshot to Google Drive.'));
+    } finally {
+      setSyncingShotId(null);
     }
   };
 
@@ -307,12 +378,33 @@ export const PaymentRequestsManager: React.FC = () => {
                       <p className="font-semibold">{req.paymentMethod}</p>
                       <p className="font-mono-num text-[#172D25]/80">{req.transactionId}</p>
                       {req.screenshotURL && (
-                        <button
-                          onClick={() => setPreviewImg(req.screenshotURL!)}
-                          className="inline-flex items-center gap-1 text-[#075B43] underline mt-1"
-                        >
-                          View Screenshot <ExternalLink className="w-3 h-3" />
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2 mt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setPreviewTarget({
+                                fileName: `${req.referenceCode}_${req.memberName}`,
+                                category: 'payment_screenshot',
+                                isPrivate: req.screenshotURL?.startsWith('/api/drive/files/'),
+                                previewUrl: req.screenshotURL!,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[#075B43] underline"
+                          >
+                            View Screenshot <ExternalLink className="w-3 h-3" />
+                          </button>
+                          {req.screenshotURL.startsWith('data:image/') && (
+                            <button
+                              type="button"
+                              disabled={syncingShotId === req.requestId}
+                              onClick={() => handleSyncRowScreenshotToDrive(req)}
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-semibold hover:bg-amber-200 disabled:opacity-50"
+                            >
+                              <CloudUpload className="w-2.5 h-2.5" />
+                              {syncingShotId === req.requestId ? 'Syncing...' : 'Sync to Drive'}
+                            </button>
+                          )}
+                        </div>
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-xs text-[#172D25]/75">
@@ -472,24 +564,10 @@ export const PaymentRequestsManager: React.FC = () => {
         </div>
       )}
 
-      {previewImg && (
-        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4">
-          <div className="relative max-w-3xl max-h-[85vh]">
-            <button
-              onClick={() => setPreviewImg(null)}
-              className="absolute -top-10 right-0 text-white p-1"
-            >
-              <X className="w-6 h-6" />
-            </button>
-            <img
-              src={previewImg}
-              alt="Transaction proof screenshot"
-              referrerPolicy="no-referrer"
-              className="max-h-[82vh] rounded-xl object-contain"
-            />
-          </div>
-        </div>
-      )}
+      <SecureDrivePreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
     </div>
   );
 };

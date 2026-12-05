@@ -1,9 +1,19 @@
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import express, { type Request, type Response } from 'express';
 import * as webpush from 'web-push';
+import {
+  DRIVE_CATEGORY_SPECS,
+  DRIVE_MAIN_FOLDER_NAME,
+  DRIVE_SUBFOLDER_NAMES,
+  formatBytesReadable,
+  isDriveCategory,
+  type DriveFileCategory,
+  type DriveSubfolderName,
+} from './src/lib/driveConstants.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,6 +21,7 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 const DATA_DIR = path.resolve(__dirname, '.data');
+const PUBLIC_MEDIA_DIR = path.resolve(DATA_DIR, 'public-media-cache');
 const VAPID_FILE = path.join(DATA_DIR, 'vapid-keys.json');
 const SUBS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
 const STATE_FILE = path.join(DATA_DIR, 'push-state.json');
@@ -18,7 +29,7 @@ const STATE_FILE = path.join(DATA_DIR, 'push-state.json');
 interface FirebaseAppletConfig {
   projectId: string;
   apiKey: string;
-  firestoreDatabaseId: string;
+  firestoreDatabaseId?: string;
 }
 
 const firebaseConfig: FirebaseAppletConfig = JSON.parse(
@@ -211,7 +222,26 @@ function formatBDT(amount: number): string {
 }
 
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{3,128}$/;
+const VALID_DRIVE_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
 const VALID_KEY_RE = /^[A-Za-z0-9_-]{8,256}$/;
+
+function ensurePublicMediaDir(): void {
+  ensureDataDir();
+  if (!fs.existsSync(PUBLIC_MEDIA_DIR)) {
+    fs.mkdirSync(PUBLIC_MEDIA_DIR, { recursive: true });
+  }
+}
+
+function resolvePublicMediaPath(fileName: string): string | null {
+  ensurePublicMediaDir();
+  const safeBase = path.basename(fileName);
+  const resolved = path.resolve(PUBLIC_MEDIA_DIR, safeBase);
+  const prefix = PUBLIC_MEDIA_DIR.endsWith(path.sep)
+    ? PUBLIC_MEDIA_DIR
+    : `${PUBLIC_MEDIA_DIR}${path.sep}`;
+  if (!resolved.startsWith(prefix)) return null;
+  return resolved;
+}
 
 function isSafePushEndpoint(endpoint: string): boolean {
   if (!endpoint || endpoint.length > 1000) return false;
@@ -242,6 +272,7 @@ interface FirestoreField {
   doubleValue?: number;
   booleanValue?: boolean;
   timestampValue?: string;
+  arrayValue?: { values?: FirestoreField[] };
 }
 
 interface FirestoreDocumentResponse {
@@ -280,7 +311,7 @@ async function fetchFirestoreDocument(
   const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
     firebaseConfig.projectId
   )}/databases/${encodeURIComponent(
-    firebaseConfig.firestoreDatabaseId
+    firebaseConfig.firestoreDatabaseId || 'ai-studio-1fa0e197-d87e-41a7-9f8e-44951f19b02b'
   )}/documents/${encodeURIComponent(collectionName)}/${encodeURIComponent(docId)}?key=${encodeURIComponent(
     firebaseConfig.apiKey
   )}`;
@@ -295,7 +326,21 @@ async function fetchFirestoreDocument(
   return (await res.json()) as FirestoreDocumentResponse;
 }
 
-async function verifyStaffBearerToken(authHeader: string | undefined): Promise<{ uid: string; email: string } | null> {
+interface VerifiedAppUser {
+  uid: string;
+  email: string;
+  role: 'super_admin' | 'admin' | 'moderator' | 'member';
+  permissions: string[];
+  status: string;
+}
+
+function readFsStringArray(fields: Record<string, FirestoreField> | undefined, key: string): string[] {
+  const arr = fields?.[key]?.arrayValue?.values;
+  if (!Array.isArray(arr)) return [];
+  return arr.map((v) => v.stringValue || '').filter(Boolean);
+}
+
+async function verifyFirebaseUser(authHeader: string | undefined): Promise<VerifiedAppUser | null> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
   const idToken = authHeader.slice(7).trim();
   if (!idToken) return null;
@@ -317,16 +362,391 @@ async function verifyStaffBearerToken(authHeader: string | undefined): Promise<{
   if (!account?.localId || !account?.email || !account.emailVerified) return null;
 
   if (account.email.toLowerCase() === BOOTSTRAPPED_OWNER_EMAIL.toLowerCase()) {
-    return { uid: account.localId, email: account.email };
+    return {
+      uid: account.localId,
+      email: account.email,
+      role: 'super_admin',
+      permissions: ['*'],
+      status: 'active',
+    };
   }
 
   const userDoc = await fetchFirestoreDocument('users', account.localId, idToken);
-  const role = readFsString(userDoc?.fields, 'role');
-  const status = readFsString(userDoc?.fields, 'status');
-  if (status === 'active' && (role === 'super_admin' || role === 'admin' || role === 'moderator')) {
-    return { uid: account.localId, email: account.email };
+  if (!userDoc?.fields) {
+    return {
+      uid: account.localId,
+      email: account.email,
+      role: 'member',
+      permissions: [],
+      status: 'active',
+    };
   }
-  return null;
+
+  const role = readFsString(userDoc.fields, 'role');
+  const status = readFsString(userDoc.fields, 'status');
+  const permissions = readFsStringArray(userDoc.fields, 'permissions');
+  if (status !== 'active') return null;
+
+  const safeRole =
+    role === 'super_admin' || role === 'admin' || role === 'moderator' || role === 'member'
+      ? role
+      : 'member';
+
+  return {
+    uid: account.localId,
+    email: account.email,
+    role: safeRole,
+    permissions,
+    status,
+  };
+}
+
+function isStaffUser(user: VerifiedAppUser | null): user is VerifiedAppUser {
+  return Boolean(
+    user &&
+      user.status === 'active' &&
+      (user.role === 'super_admin' || user.role === 'admin' || user.role === 'moderator')
+  );
+}
+
+function canUploadDriveCategory(user: VerifiedAppUser | null, category: DriveFileCategory): boolean {
+  if (!user || user.status !== 'active') return false;
+  if (user.role === 'super_admin' || user.role === 'admin') return true;
+  if (user.role === 'moderator') {
+    const perms = new Set(user.permissions);
+    switch (category) {
+      case 'member_photo':
+        return perms.has('manage_members');
+      case 'payment_screenshot':
+        return perms.has('approve_payments') || perms.has('manage_finances');
+      case 'event_banner':
+      case 'event_photo':
+        return perms.has('manage_events') || perms.has('manage_gallery');
+      case 'social_activity':
+      case 'other_image':
+        return perms.has('manage_activities') || perms.has('manage_gallery') || perms.has('manage_notices');
+      case 'expense_receipt':
+        return perms.has('add_expenses') || perms.has('manage_finances');
+      case 'financial_report':
+      case 'association_document':
+      case 'backup':
+        return perms.has('manage_reports') || perms.has('manage_settings') || perms.has('manage_finances');
+      default:
+        return false;
+    }
+  }
+  if (user.role === 'member') {
+    return category === 'member_photo' || category === 'payment_screenshot';
+  }
+  return false;
+}
+
+async function verifyStaffBearerToken(authHeader: string | undefined): Promise<{ uid: string; email: string } | null> {
+  const verified = await verifyFirebaseUser(authHeader);
+  if (!isStaffUser(verified)) return null;
+  return { uid: verified.uid, email: verified.email };
+}
+
+function escapeDriveQueryValue(val: string): string {
+  return val.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+function sanitizeDownloadFilename(name: string): string {
+  const cleaned = name.replace(/[^\w.\-() ]+/g, '_').trim();
+  return (cleaned || 'ffa-file').slice(0, 140);
+}
+
+function validateMagicBytes(buf: Buffer, claimedMime: string): boolean {
+  if (buf.length < 4) return false;
+  if (claimedMime === 'image/jpeg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (claimedMime === 'image/png') {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (claimedMime === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  if (claimedMime === 'application/pdf') {
+    return buf.subarray(0, 4).toString('ascii') === '%PDF';
+  }
+  if (claimedMime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+    return buf[0] === 0x50 && buf[1] === 0x4b;
+  }
+  if (claimedMime === 'application/vnd.ms-excel') {
+    return (
+      (buf[0] === 0xd0 && buf[1] === 0xcf && buf[2] === 0x11 && buf[3] === 0xe0) ||
+      (buf[0] === 0x50 && buf[1] === 0x4b)
+    );
+  }
+  if (claimedMime === 'application/json') {
+    try {
+      const text = buf.toString('utf8');
+      if (text.includes('\u0000')) return false;
+      JSON.parse(text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (claimedMime === 'text/csv') {
+    const sample = buf.subarray(0, Math.min(buf.length, 4096)).toString('utf8');
+    return !sample.includes('\u0000');
+  }
+  return false;
+}
+
+class DriveHttpError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+async function driveFetchJson<T>(url: string, accessToken: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  headers.set('Authorization', `Bearer ${accessToken}`);
+  const res = await fetch(url, { ...init, headers });
+  if (res.status === 401 || res.status === 403) {
+    const text = await res.text().catch(() => '');
+    if (text.includes('insufficient') || text.includes('invalid') || res.status === 401) {
+      throw new DriveHttpError(
+        401,
+        'DRIVE_AUTH_REQUIRED',
+        'Google Drive OAuth token expired or missing scope. Please reconnect your organizational Google Drive account.'
+      );
+    }
+    throw new DriveHttpError(403, 'DRIVE_FORBIDDEN', 'Google Drive denied access to this operation.');
+  }
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    let msg = `Google Drive API error (${res.status})`;
+    try {
+      const parsed = JSON.parse(errText) as { error?: { message?: string } };
+      if (parsed.error?.message) msg = parsed.error.message;
+    } catch {
+      // keep fallback
+    }
+    throw new DriveHttpError(res.status >= 400 && res.status < 500 ? res.status : 502, 'DRIVE_API_ERROR', msg);
+  }
+  if (res.status === 204) return {} as T;
+  return (await res.json()) as T;
+}
+
+async function fetchDriveAbout(accessToken: string): Promise<{
+  storageQuota: { limit?: string; usage?: string; usageInDrive?: string; usageInDriveTrash?: string };
+  user: { emailAddress?: string; displayName?: string };
+}> {
+  return driveFetchJson(
+    'https://www.googleapis.com/drive/v3/about?fields=storageQuota,user',
+    accessToken
+  );
+}
+
+async function findOrCreateDriveFolder(
+  accessToken: string,
+  name: string,
+  parentId?: string
+): Promise<string> {
+  const qParts = [
+    `name = '${escapeDriveQueryValue(name)}'`,
+    "mimeType = 'application/vnd.google-apps.folder'",
+    'trashed = false',
+  ];
+  if (parentId) {
+    qParts.push(`'${escapeDriveQueryValue(parentId)}' in parents`);
+  }
+  const searchUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(
+    qParts.join(' and ')
+  )}&fields=files(id,name)&pageSize=5&spaces=drive`;
+
+  const found = await driveFetchJson<{ files?: { id: string; name: string }[] }>(searchUrl, accessToken);
+  if (found.files && found.files.length > 0 && found.files[0].id) {
+    return found.files[0].id;
+  }
+
+  const body: Record<string, unknown> = {
+    name,
+    mimeType: 'application/vnd.google-apps.folder',
+    appProperties: {
+      ffaManaged: 'true',
+      ffaFolderName: name,
+    },
+  };
+  if (parentId) {
+    body.parents = [parentId];
+  }
+
+  const created = await driveFetchJson<{ id: string }>(
+    'https://www.googleapis.com/drive/v3/files?fields=id,name',
+    accessToken,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }
+  );
+  if (!created.id) {
+    throw new DriveHttpError(502, 'DRIVE_FOLDER_CREATE_FAILED', `Failed to create Drive folder "${name}".`);
+  }
+  return created.id;
+}
+
+async function ensureAllDriveFolders(accessToken: string): Promise<{
+  rootFolderId: string;
+  rootFolderName: string;
+  subfolders: Record<DriveSubfolderName, string>;
+}> {
+  const rootFolderId = await findOrCreateDriveFolder(accessToken, DRIVE_MAIN_FOLDER_NAME);
+
+  const listUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(
+    `'${escapeDriveQueryValue(rootFolderId)}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`
+  )}&fields=files(id,name)&pageSize=50&spaces=drive`;
+  const existing = await driveFetchJson<{ files?: { id: string; name: string }[] }>(listUrl, accessToken);
+  const existingByName = new Map<string, string>();
+  for (const f of existing.files || []) {
+    if (f.name && f.id) existingByName.set(f.name, f.id);
+  }
+
+  const subfolders = {} as Record<DriveSubfolderName, string>;
+  for (const folderName of DRIVE_SUBFOLDER_NAMES) {
+    const existingId = existingByName.get(folderName);
+    if (existingId) {
+      subfolders[folderName] = existingId;
+    } else {
+      subfolders[folderName] = await findOrCreateDriveFolder(accessToken, folderName, rootFolderId);
+    }
+  }
+
+  return {
+    rootFolderId,
+    rootFolderName: DRIVE_MAIN_FOLDER_NAME,
+    subfolders,
+  };
+}
+
+interface DriveUploadedFileMeta {
+  id: string;
+  name: string;
+  mimeType: string;
+  size?: string;
+  parents?: string[];
+  createdTime?: string;
+  appProperties?: Record<string, string>;
+}
+
+async function findDuplicateDriveFileBySha256(
+  accessToken: string,
+  folderId: string,
+  sha256: string
+): Promise<DriveUploadedFileMeta | null> {
+  const q = `'${escapeDriveQueryValue(folderId)}' in parents and appProperties has { key='ffaSha256' and value='${escapeDriveQueryValue(
+    sha256
+  )}' } and trashed = false`;
+  const url = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(
+    q
+  )}&fields=files(id,name,mimeType,size,parents,createdTime,appProperties)&pageSize=3&spaces=drive`;
+  const res = await driveFetchJson<{ files?: DriveUploadedFileMeta[] }>(url, accessToken);
+  return res.files?.[0] || null;
+}
+
+async function uploadBufferToGoogleDrive(params: {
+  accessToken: string;
+  buffer: Buffer;
+  fileName: string;
+  mimeType: string;
+  folderId: string;
+  appProperties: Record<string, string>;
+}): Promise<DriveUploadedFileMeta> {
+  const metadata = {
+    name: params.fileName,
+    parents: [params.folderId],
+    mimeType: params.mimeType,
+    appProperties: params.appProperties,
+  };
+
+  // Use Drive Resumable upload protocol for files >= 256 KB
+  if (params.buffer.length >= 262144) {
+    const initRes = await fetch(
+      'https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,mimeType,size,parents,createdTime,appProperties',
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          'Content-Type': 'application/json; charset=UTF-8',
+          'X-Upload-Content-Type': params.mimeType,
+          'X-Upload-Content-Length': String(params.buffer.length),
+        },
+        body: JSON.stringify(metadata),
+      }
+    );
+
+    if (initRes.status === 401 || initRes.status === 403) {
+      throw new DriveHttpError(
+        401,
+        'DRIVE_AUTH_REQUIRED',
+        'Google Drive OAuth session expired or lacks permission.'
+      );
+    }
+    const uploadUri = initRes.headers.get('location') || '';
+    if (!initRes.ok || !uploadUri) {
+      throw new DriveHttpError(502, 'DRIVE_RESUMABLE_INIT_FAILED', 'Failed to start resumable Drive upload.');
+    }
+
+    const parsedUploadUri = new URL(uploadUri);
+    if (
+      parsedUploadUri.protocol !== 'https:' ||
+      !parsedUploadUri.hostname.toLowerCase().endsWith('.googleapis.com')
+    ) {
+      throw new DriveHttpError(502, 'DRIVE_UNTRUSTED_UPLOAD_URI', 'Rejected untrusted Drive upload target.');
+    }
+
+    const putRes = await fetch(uploadUri, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': params.mimeType,
+        'Content-Length': String(params.buffer.length),
+      },
+      body: new Uint8Array(params.buffer),
+    });
+
+    if (!putRes.ok) {
+      const txt = await putRes.text().catch(() => '');
+      throw new DriveHttpError(502, 'DRIVE_RESUMABLE_PUT_FAILED', `Drive upload failed (${putRes.status}): ${txt.slice(0, 120)}`);
+    }
+    return (await putRes.json()) as DriveUploadedFileMeta;
+  }
+
+  // Standard multipart upload for files < 256 KB
+  const boundary = `ffa17_${crypto.randomBytes(12).toString('hex')}`;
+  const partMeta = Buffer.from(
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n`
+  );
+  const partFileHeader = Buffer.from(
+    `--${boundary}\r\nContent-Type: ${params.mimeType}\r\n\r\n`
+  );
+  const partEnd = Buffer.from(`\r\n--${boundary}--`);
+  const multipartBody = Buffer.concat([partMeta, partFileHeader, params.buffer, partEnd]);
+
+  return driveFetchJson<DriveUploadedFileMeta>(
+    'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,size,parents,createdTime,appProperties',
+    params.accessToken,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/related; boundary=${boundary}`,
+        'Content-Length': String(multipartBody.length),
+      },
+      body: new Uint8Array(multipartBody),
+    }
+  );
 }
 
 async function sendWebPushToSubscribers(
@@ -699,6 +1119,426 @@ async function startServer(): Promise<void> {
     }
 
     res.status(400).json({ error: 'Unsupported notification kind.' });
+  });
+
+  // =========================================================================
+  // GOOGLE DRIVE API v3 SECURE BACKEND ENDPOINTS
+  // =========================================================================
+
+  // 1. Ensure main folder + 8 subfolders exist in connected Organizational Drive
+  app.post('/api/drive/ensure-folders', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req.headers.authorization);
+    if (!isStaffUser(user)) {
+      res.status(401).json({ error: 'Staff authentication required.' });
+      return;
+    }
+    const driveToken = String(req.headers['x-drive-access-token'] || '').trim();
+    if (!driveToken) {
+      res.status(401).json({ error: 'Google Drive access token is required.', code: 'DRIVE_AUTH_REQUIRED' });
+      return;
+    }
+    try {
+      const [folders, about] = await Promise.all([
+        ensureAllDriveFolders(driveToken),
+        fetchDriveAbout(driveToken),
+      ]);
+      res.json({
+        ok: true,
+        ...folders,
+        storageQuota: about.storageQuota || {},
+        driveUser: about.user || {},
+      });
+    } catch (err) {
+      if (err instanceof DriveHttpError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      res.status(502).json({ error: 'Could not initialize Google Drive folders.' });
+    }
+  });
+
+  // 2. Fetch live Google Drive quota & account info (Staff only)
+  app.get('/api/drive/quota', async (req: Request, res: Response) => {
+    const user = await verifyFirebaseUser(req.headers.authorization);
+    if (!isStaffUser(user)) {
+      res.status(401).json({ error: 'Staff authentication required.' });
+      return;
+    }
+    const driveToken = String(req.headers['x-drive-access-token'] || '').trim();
+    if (!driveToken) {
+      res.status(401).json({ error: 'Google Drive access token is required.', code: 'DRIVE_AUTH_REQUIRED' });
+      return;
+    }
+    try {
+      const about = await fetchDriveAbout(driveToken);
+      res.json({
+        ok: true,
+        storageQuota: about.storageQuota || {},
+        driveUser: about.user || {},
+      });
+    } catch (err) {
+      if (err instanceof DriveHttpError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      res.status(502).json({ error: 'Could not read Google Drive storage quota.' });
+    }
+  });
+
+  // 3. Strictly validated Upload endpoint (Multipart < 256 KB, Resumable >= 256 KB)
+  app.post(
+    '/api/drive/upload',
+    express.raw({ limit: '4mb', type: 'application/octet-stream' }),
+    async (req: Request, res: Response) => {
+      const user = await verifyFirebaseUser(req.headers.authorization);
+      if (!user) {
+        res.status(401).json({ error: 'Verified Firebase account authentication required.' });
+        return;
+      }
+
+      const categoryRaw = String(req.headers['x-drive-category'] || '').trim();
+      if (!isDriveCategory(categoryRaw)) {
+        res.status(400).json({ error: 'Invalid upload file category.' });
+        return;
+      }
+      const spec = DRIVE_CATEGORY_SPECS[categoryRaw];
+
+      if (!canUploadDriveCategory(user, categoryRaw)) {
+        res.status(403).json({ error: 'You do not have permission to upload to this file category.' });
+        return;
+      }
+
+      const driveToken = String(req.headers['x-drive-access-token'] || '').trim();
+      if (!driveToken) {
+        res.status(401).json({ error: 'Google Drive connection required.', code: 'DRIVE_AUTH_REQUIRED' });
+        return;
+      }
+
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Empty or invalid binary upload payload.' });
+        return;
+      }
+      const buffer = req.body;
+
+      // Strict binary byte enforcement on server (1 MB = 1,048,576 B, 1 KB = 1,024 B)
+      if (buffer.length > spec.maxBytes) {
+        res.status(413).json({
+          error: `File size limit exceeded for ${spec.label}: received ${formatBytesReadable(
+            buffer.length
+          )}, maximum allowed is ${spec.maxLabel} (${spec.maxBytes.toLocaleString()} bytes).`,
+          code: 'FILE_TOO_LARGE',
+        });
+        return;
+      }
+
+      const mimeType = String(req.headers['x-drive-mimetype'] || '').trim().toLowerCase();
+      if (!spec.allowedMimeTypes.includes(mimeType)) {
+        res.status(400).json({
+          error: `Unsupported file format "${mimeType}". Allowed formats for ${spec.label}: ${spec.formatsLabel}.`,
+        });
+        return;
+      }
+
+      if (!validateMagicBytes(buffer, mimeType)) {
+        res.status(400).json({
+          error: `File content verification failed: binary signature does not match ${mimeType}.`,
+        });
+        return;
+      }
+
+      let rawFileName = 'ffa-upload';
+      try {
+        rawFileName = decodeURIComponent(String(req.headers['x-drive-filename'] || 'ffa-upload'));
+      } catch {
+        rawFileName = String(req.headers['x-drive-filename'] || 'ffa-upload');
+      }
+      const fileName = sanitizeDownloadFilename(rawFileName);
+      const relatedType = String(req.headers['x-drive-related-type'] || '').replace(/[^\w-]/g, '').slice(0, 40);
+      const relatedId = String(req.headers['x-drive-related-id'] || '').replace(/[^\w-]/g, '').slice(0, 128);
+      const allowDuplicate = String(req.headers['x-drive-allow-duplicate'] || '').toLowerCase() === 'true';
+
+      const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+
+      try {
+        let targetFolderId = String(req.headers['x-drive-folder-id'] || '').trim();
+        if (!VALID_DRIVE_ID_RE.test(targetFolderId)) {
+          const folders = await ensureAllDriveFolders(driveToken);
+          targetFolderId = folders.subfolders[spec.folderName];
+        }
+
+        // Duplicate prevention check by SHA-256 hash inside the category folder
+        if (!allowDuplicate) {
+          const duplicate = await findDuplicateDriveFileBySha256(driveToken, targetFolderId, sha256);
+          if (duplicate?.id) {
+            const dupPreviewUrl = spec.isPrivate
+              ? `/api/drive/files/${duplicate.id}`
+              : `/api/drive/public/${duplicate.id}`;
+            res.status(409).json({
+              error: `Duplicate file detected: "${duplicate.name}" is already stored in ${spec.folderName}.`,
+              code: 'DUPLICATE_FILE',
+              duplicate: {
+                driveFileId: duplicate.id,
+                fileName: duplicate.name,
+                mimeType: duplicate.mimeType,
+                fileSize: Number(duplicate.size) || buffer.length,
+                folderId: targetFolderId,
+                folderName: spec.folderName,
+                sha256,
+                isPrivate: spec.isPrivate,
+                previewUrl: dupPreviewUrl,
+              },
+            });
+            return;
+          }
+        }
+
+        const uploaded = await uploadBufferToGoogleDrive({
+          accessToken: driveToken,
+          buffer,
+          fileName,
+          mimeType,
+          folderId: targetFolderId,
+          appProperties: {
+            ffaManaged: 'true',
+            ffaCategory: categoryRaw,
+            ffaPrivate: spec.isPrivate ? 'true' : 'false',
+            ffaSha256: sha256,
+            ffaUploadedBy: user.uid,
+            ...(relatedType ? { ffaRelatedType: relatedType } : {}),
+            ...(relatedId ? { ffaRelatedId: relatedId } : {}),
+          },
+        });
+
+        if (!uploaded.id || !VALID_DRIVE_ID_RE.test(uploaded.id)) {
+          res.status(502).json({ error: 'Google Drive did not return a valid File ID.' });
+          return;
+        }
+
+        // Strictly cache ONLY non-private display images locally (never payment screenshots/financial/documents!)
+        if (!spec.isPrivate && mimeType.startsWith('image/')) {
+          const binPath = resolvePublicMediaPath(`${uploaded.id}.bin`);
+          const metaPath = resolvePublicMediaPath(`${uploaded.id}.json`);
+          if (binPath && metaPath) {
+            fs.writeFileSync(binPath, buffer, { mode: 0o600 });
+            fs.writeFileSync(
+              metaPath,
+              JSON.stringify({
+                driveFileId: uploaded.id,
+                category: categoryRaw,
+                mimeType,
+                fileName,
+                isPrivate: false,
+                createdAt: new Date().toISOString(),
+              }),
+              { mode: 0o600 }
+            );
+          }
+        }
+
+        const previewUrl = spec.isPrivate
+          ? `/api/drive/files/${uploaded.id}`
+          : `/api/drive/public/${uploaded.id}`;
+
+        res.json({
+          ok: true,
+          driveFileId: uploaded.id,
+          folderId: targetFolderId,
+          folderName: spec.folderName,
+          category: categoryRaw,
+          fileName: uploaded.name || fileName,
+          mimeType: uploaded.mimeType || mimeType,
+          fileSize: Number(uploaded.size) || buffer.length,
+          sha256,
+          isPrivate: spec.isPrivate,
+          previewUrl,
+          uploadDateIso: uploaded.createdTime || new Date().toISOString(),
+        });
+      } catch (err) {
+        if (err instanceof DriveHttpError) {
+          res.status(err.status).json({ error: err.message, code: err.code });
+          return;
+        }
+        res.status(502).json({ error: 'Google Drive upload failed.' });
+      }
+    }
+  );
+
+  // 4. Authenticated Proxy for Private & Staff File Preview / Download
+  app.get('/api/drive/files/:fileId', async (req: Request, res: Response) => {
+    const fileId = String(req.params.fileId || '').trim();
+    if (!VALID_DRIVE_ID_RE.test(fileId)) {
+      res.status(400).json({ error: 'Invalid Drive file identifier.' });
+      return;
+    }
+
+    const user = await verifyFirebaseUser(req.headers.authorization);
+    if (!isStaffUser(user)) {
+      res.status(401).json({ error: 'Authorized staff authentication required to access private Drive files.' });
+      return;
+    }
+
+    const driveToken = String(req.headers['x-drive-access-token'] || '').trim();
+    if (!driveToken) {
+      res.status(401).json({ error: 'Google Drive connection required.', code: 'DRIVE_AUTH_REQUIRED' });
+      return;
+    }
+
+    try {
+      const meta = await driveFetchJson<{
+        id?: string;
+        name?: string;
+        mimeType?: string;
+        trashed?: boolean;
+        appProperties?: Record<string, string>;
+      }>(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(
+          fileId
+        )}?fields=id,name,mimeType,trashed,appProperties`,
+        driveToken
+      );
+
+      if (!meta.id || meta.trashed || meta.appProperties?.ffaManaged !== 'true') {
+        res.status(404).json({ error: 'Protected association file not found in Google Drive.' });
+        return;
+      }
+
+      const mediaRes = await fetch(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`,
+        {
+          headers: { Authorization: `Bearer ${driveToken}` },
+        }
+      );
+
+      if (!mediaRes.ok) {
+        res.status(mediaRes.status === 401 ? 401 : 502).json({
+          error: 'Failed to retrieve file stream from Google Drive.',
+          code: mediaRes.status === 401 ? 'DRIVE_AUTH_REQUIRED' : 'DRIVE_MEDIA_ERROR',
+        });
+        return;
+      }
+
+      const arrBuf = await mediaRes.arrayBuffer();
+      const contentType = meta.mimeType || 'application/octet-stream';
+      const safeName = sanitizeDownloadFilename(meta.name || `${fileId}`);
+      const isDownload = req.query.download === '1';
+
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader(
+        'Content-Disposition',
+        `${isDownload ? 'attachment' : 'inline'}; filename="${safeName}"`
+      );
+      res.send(Buffer.from(arrBuf));
+    } catch (err) {
+      if (err instanceof DriveHttpError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      res.status(502).json({ error: 'Failed to fetch Drive file.' });
+    }
+  });
+
+  // 5. Public Display Proxy ONLY for verified non-private public media (Members, Events, Activities, Gallery)
+  app.get('/api/drive/public/:fileId', async (req: Request, res: Response) => {
+    const fileId = String(req.params.fileId || '').trim();
+    if (!VALID_DRIVE_ID_RE.test(fileId)) {
+      res.status(400).json({ error: 'Invalid public media ID.' });
+      return;
+    }
+
+    const metaPath = resolvePublicMediaPath(`${fileId}.json`);
+    const binPath = resolvePublicMediaPath(`${fileId}.bin`);
+    if (!metaPath || !binPath || !fs.existsSync(metaPath) || !fs.existsSync(binPath)) {
+      res.status(404).json({ error: 'Public media asset not found.' });
+      return;
+    }
+
+    try {
+      const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {
+        mimeType?: string;
+        isPrivate?: boolean;
+        category?: string;
+      };
+      if (
+        meta.isPrivate !== false ||
+        !meta.mimeType?.startsWith('image/') ||
+        (meta.category && isDriveCategory(meta.category) && DRIVE_CATEGORY_SPECS[meta.category].isPrivate)
+      ) {
+        res.status(403).json({ error: 'Private files cannot be accessed publicly.' });
+        return;
+      }
+      res.setHeader('Content-Type', meta.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.sendFile(binPath);
+    } catch {
+      res.status(404).json({ error: 'Public media asset unavailable.' });
+    }
+  });
+
+  // 6. Delete Managed File from Google Drive & purge any public cache (Admin/Moderator only)
+  app.delete('/api/drive/files/:fileId', async (req: Request, res: Response) => {
+    const fileId = String(req.params.fileId || '').trim();
+    if (!VALID_DRIVE_ID_RE.test(fileId)) {
+      res.status(400).json({ error: 'Invalid Drive file identifier.' });
+      return;
+    }
+
+    const user = await verifyFirebaseUser(req.headers.authorization);
+    if (!isStaffUser(user)) {
+      res.status(401).json({ error: 'Authorized staff authentication required.' });
+      return;
+    }
+
+    const driveToken = String(req.headers['x-drive-access-token'] || '').trim();
+    if (!driveToken) {
+      res.status(401).json({ error: 'Google Drive connection required.', code: 'DRIVE_AUTH_REQUIRED' });
+      return;
+    }
+
+    try {
+      const meta = await driveFetchJson<{
+        id?: string;
+        appProperties?: Record<string, string>;
+      }>(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?fields=id,appProperties`,
+        driveToken
+      );
+
+      if (!meta.id || meta.appProperties?.ffaManaged !== 'true') {
+        res.status(403).json({ error: 'Only files managed by Friends Forever Association can be deleted here.' });
+        return;
+      }
+
+      const category = meta.appProperties?.ffaCategory;
+      if (
+        user.role === 'moderator' &&
+        (category === 'financial_report' || category === 'backup' || category === 'payment_screenshot')
+      ) {
+        res.status(403).json({ error: 'Only Administrators can delete sensitive financial, payment, or backup files.' });
+        return;
+      }
+
+      await driveFetchJson(
+        `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}`,
+        driveToken,
+        { method: 'DELETE' }
+      );
+
+      const metaPath = resolvePublicMediaPath(`${fileId}.json`);
+      const binPath = resolvePublicMediaPath(`${fileId}.bin`);
+      if (metaPath && fs.existsSync(metaPath)) fs.unlinkSync(metaPath);
+      if (binPath && fs.existsSync(binPath)) fs.unlinkSync(binPath);
+
+      res.json({ ok: true, deletedFileId: fileId });
+    } catch (err) {
+      if (err instanceof DriveHttpError) {
+        res.status(err.status).json({ error: err.message, code: err.code });
+        return;
+      }
+      res.status(502).json({ error: 'Failed to delete file from Google Drive.' });
+    }
   });
 
   if (!IS_PROD) {

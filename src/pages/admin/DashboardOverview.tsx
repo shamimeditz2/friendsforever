@@ -27,6 +27,7 @@ export type AdminTab =
   | 'moderators'
   | 'reports'
   | 'googleSheets'
+  | 'driveStorage'
   | 'auditLogs'
   | 'settings';
 

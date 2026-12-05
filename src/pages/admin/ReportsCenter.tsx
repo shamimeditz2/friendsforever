@@ -1,14 +1,28 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { CloudUpload, Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
+import { CheckCircle2, CloudUpload, Download, FileSpreadsheet, FileText, HardDrive, Printer } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { MemberPrivateContact } from '../../types/ffa';
-import { fetchMembersPrivateContactsMap } from '../../lib/dbService';
+import {
+  fetchMembersPrivateContactsMap,
+  recordDriveFileMetadata,
+  saveDriveOrganizationConfig,
+} from '../../lib/dbService';
 import {
   computeContributionMatrix,
   computeExpenseByCategory,
   computeMonthlySeries,
 } from '../../lib/financialService';
-import { exportToCSV, exportToExcel, exportToPDF, ReportExportOptions } from '../../lib/exportService';
+import {
+  buildReportBlob,
+  exportToCSV,
+  exportToExcel,
+  exportToPDF,
+  ReportExportOptions,
+} from '../../lib/exportService';
+import { ensureDriveFoldersApi, uploadFileToDriveApi } from '../../lib/driveClient';
+import { DRIVE_CATEGORY_SPECS, formatBytesReadable } from '../../lib/driveConstants';
+import { formatReadableError } from '../../lib/uploadService';
 import { formatBDT, formatDhakaDateTime, getDhakaNowParts, MONTHS_SHORT_EN } from '../../lib/formatters';
 
 type ReportKind =
@@ -39,13 +53,27 @@ const REPORT_LIST: { id: ReportKind; label: string }[] = [
 export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
   onOpenGoogleSheets,
 }) => {
-  const { members, deposits, expenses, paymentRequests, activities, auditLogs, summary, backupSettings } =
-    useData();
+  const { user, userProfile, role, connectGoogleDrive, getDriveAccessToken, driveAccountEmail } =
+    useAuth();
+  const {
+    members,
+    deposits,
+    expenses,
+    paymentRequests,
+    activities,
+    auditLogs,
+    summary,
+    backupSettings,
+    driveConfig,
+  } = useData();
   const { year: curYear } = getDhakaNowParts();
 
   const [reportKind, setReportKind] = useState<ReportKind>('annual_statement');
   const [selectedYear, setSelectedYear] = useState(curYear);
   const [privateContacts, setPrivateContacts] = useState<Record<string, MemberPrivateContact>>({});
+  const [driveSaving, setDriveSaving] = useState(false);
+  const [driveMessage, setDriveMessage] = useState<string | null>(null);
+  const [driveError, setDriveError] = useState<string | null>(null);
 
   const memberIdsKey = useMemo(() => members.map((m) => m.memberId).join(','), [members]);
 
@@ -248,6 +276,90 @@ export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
     }
   }, [reportKind, selectedYear, members, privateContacts, deposits, expenses, paymentRequests, activities, auditLogs, summary]);
 
+  const handleSaveReportToDrive = async (format: 'pdf' | 'xlsx') => {
+    setDriveError(null);
+    setDriveMessage(null);
+    setDriveSaving(true);
+    try {
+      const { blob, fileName, mimeType } = buildReportBlob(reportData, format);
+      const spec = DRIVE_CATEGORY_SPECS.financial_report;
+      if (blob.size > spec.maxBytes) {
+        throw new Error(
+          `Generated report (${formatBytesReadable(blob.size)}) exceeds the 2 MB limit for ${spec.folderName}.`
+        );
+      }
+
+      let token = getDriveAccessToken();
+      let connectedEmail = driveAccountEmail || driveConfig?.accountEmail || '';
+      if (!token) {
+        const res = await connectGoogleDrive(driveConfig?.accountEmail || undefined);
+        token = res?.accessToken || null;
+        connectedEmail = res?.email || connectedEmail;
+      }
+      if (!token) throw new Error('Organizational Google Drive connection required.');
+
+      const actor = {
+        uid: user?.uid || 'system',
+        name: userProfile?.name || user?.displayName || 'Staff',
+        email: user?.email || '',
+        role: (role === 'super_admin' || role === 'admin' ? role : 'moderator') as
+          | 'super_admin'
+          | 'admin'
+          | 'moderator',
+      };
+
+      let folderId = driveConfig?.subfolders?.['06_Financial_Reports'];
+      if (!folderId) {
+        const ensured = await ensureDriveFoldersApi(token);
+        folderId = ensured.subfolders['06_Financial_Reports'];
+        await saveDriveOrganizationConfig(actor, {
+          accountEmail: ensured.driveUser.emailAddress || connectedEmail || 'Organizational Drive',
+          rootFolderId: ensured.rootFolderId,
+          rootFolderName: ensured.rootFolderName,
+          subfolders: ensured.subfolders,
+          quotaLimitBytes: ensured.storageQuota.limit ? Number(ensured.storageQuota.limit) : undefined,
+          quotaUsageBytes: ensured.storageQuota.usage ? Number(ensured.storageQuota.usage) : undefined,
+        }).catch(() => undefined);
+      }
+
+      const uploaded = await uploadFileToDriveApi({
+        blob,
+        fileName,
+        mimeType,
+        category: 'financial_report',
+        driveAccessToken: token,
+        folderId,
+        relatedEntityType: 'financial_report',
+        relatedEntityId: `${reportKind}_${selectedYear}`,
+        allowDuplicate: true,
+      });
+
+      await recordDriveFileMetadata(actor, {
+        driveFileId: uploaded.driveFileId,
+        folderId: uploaded.folderId,
+        folderName: uploaded.folderName,
+        category: uploaded.category,
+        fileName: uploaded.fileName,
+        mimeType: uploaded.mimeType,
+        fileSize: uploaded.fileSize,
+        sha256: uploaded.sha256,
+        isPrivate: true,
+        previewUrl: uploaded.previewUrl,
+        uploadDate: uploaded.uploadDateIso,
+        relatedEntityType: 'financial_report',
+        relatedEntityId: `${reportKind}_${selectedYear}`,
+      });
+
+      setDriveMessage(
+        `Saved "${uploaded.fileName}" (${formatBytesReadable(uploaded.fileSize)}) privately to ${uploaded.folderName}.`
+      );
+    } catch (err) {
+      setDriveError(formatReadableError(err, 'Failed to save report to Google Drive.'));
+    } finally {
+      setDriveSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
@@ -299,6 +411,15 @@ export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
             <Printer className="w-4 h-4" />
             Print
           </button>
+          <button
+            type="button"
+            disabled={driveSaving}
+            onClick={() => handleSaveReportToDrive('pdf')}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#075B43]/10 border border-[#075B43]/25 text-[#075B43] text-xs font-bold hover:bg-[#075B43]/15 disabled:opacity-50"
+          >
+            <HardDrive className="w-4 h-4" />
+            {driveSaving ? 'Saving to Drive...' : 'Save PDF to Drive'}
+          </button>
           {onOpenGoogleSheets && (
             <button
               onClick={onOpenGoogleSheets}
@@ -310,6 +431,18 @@ export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
           )}
         </div>
       </div>
+
+      {driveError && (
+        <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-2.5 text-xs text-red-700 no-print">
+          {driveError}
+        </div>
+      )}
+      {driveMessage && (
+        <div className="flex items-center gap-2 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs text-emerald-800 no-print">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{driveMessage}</span>
+        </div>
+      )}
 
       {/* Report Selector */}
       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 no-print">

@@ -12,6 +12,7 @@ import {
   XCircle,
   AlertCircle,
 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { ContributionType, PaymentMethod, PaymentRequestTracker } from '../../types/ffa';
 import {
@@ -21,11 +22,23 @@ import {
   MONTHS_BN,
   MONTHS_SHORT_EN,
 } from '../../lib/formatters';
-import { submitPaymentRequest, trackPaymentByReference } from '../../lib/dbService';
-import { formatReadableError, uploadFileToStorage, validateUploadFile } from '../../lib/uploadService';
+import {
+  recordDriveFileMetadata,
+  submitPaymentRequest,
+  trackPaymentByReference,
+} from '../../lib/dbService';
+import { uploadFileToDriveApi } from '../../lib/driveClient';
+import { DRIVE_CATEGORY_SPECS, formatBytesReadable } from '../../lib/driveConstants';
+import {
+  formatReadableError,
+  prepareFallbackDataUrlForFirestore,
+  prepareOptimizedFileForDrive,
+  ProcessedUploadFile,
+} from '../../lib/uploadService';
 
 export const PaymentPortalPage: React.FC = () => {
-  const { members, paymentSettings } = useData();
+  const { user, userProfile, role, isStaff, driveTokenReady, getDriveAccessToken } = useAuth();
+  const { members, paymentSettings, driveConfig } = useData();
   const { year: curYear, month: curMonth, dateIso } = getDhakaNowParts();
 
   const [memberId, setMemberId] = useState('');
@@ -41,6 +54,9 @@ export const PaymentPortalPage: React.FC = () => {
   const [transactionId, setTransactionId] = useState('');
   const [paymentDate, setPaymentDate] = useState(dateIso);
   const [screenshotFile, setScreenshotFile] = useState<File | null>(null);
+  const [screenshotProcessed, setScreenshotProcessed] = useState<ProcessedUploadFile | null>(null);
+  const [optimizingScreenshot, setOptimizingScreenshot] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [screenshotURL, setScreenshotURL] = useState('');
   const [remarks, setRemarks] = useState('');
 
@@ -100,6 +116,14 @@ export const PaymentPortalPage: React.FC = () => {
     };
   }, []);
 
+  useEffect(() => {
+    return () => {
+      if (screenshotProcessed?.previewObjectUrl) {
+        URL.revokeObjectURL(screenshotProcessed.previewObjectUrl);
+      }
+    };
+  }, [screenshotProcessed]);
+
   const handleCopy = (val: string) => {
     navigator.clipboard.writeText(val);
     setCopiedText(val);
@@ -129,19 +153,59 @@ export const PaymentPortalPage: React.FC = () => {
       return;
     }
 
+    if (screenshotError || (screenshotProcessed && screenshotProcessed.compressedBytes > DRIVE_CATEGORY_SPECS.payment_screenshot.maxBytes)) {
+      setSubmitError('পেমেন্ট স্ক্রিনশট ৩০০ KB-এর বেশি হওয়ায় আপলোড বন্ধ আছে। অনুগ্রহ করে ফাইলটি ঠিক করুন।');
+      return;
+    }
+
     setSubmitting(true);
+    setUploadProgress(0);
     try {
       let uploadedUrl = screenshotURL.trim();
-      if (screenshotFile) {
-        try {
-          uploadedUrl = await uploadFileToStorage(screenshotFile, 'paymentScreenshots', 'image');
-        } catch (uploadErr) {
-          // If storage bucket isn't writable by public yet, surface clear message or allow URL fallback
-          throw new Error(
-            uploadErr instanceof Error
-              ? `Screenshot upload failed: ${uploadErr.message}`
-              : 'Screenshot upload failed.'
+      if (screenshotFile && screenshotProcessed) {
+        const driveToken = isStaff && driveTokenReady ? getDriveAccessToken() : null;
+        if (driveToken && user && userProfile) {
+          setUploadProgress(10);
+          const uploaded = await uploadFileToDriveApi({
+            blob: screenshotProcessed.blob,
+            fileName: screenshotProcessed.fileName,
+            mimeType: screenshotProcessed.mimeType,
+            category: 'payment_screenshot',
+            driveAccessToken: driveToken,
+            folderId: driveConfig?.subfolders?.['02_Payment_Screenshots'],
+            relatedEntityType: 'paymentRequest',
+            relatedEntityId: transactionId.trim(),
+            allowDuplicate: true,
+            onProgress: (pct) => setUploadProgress(pct),
+          });
+          await recordDriveFileMetadata(
+            {
+              uid: user.uid,
+              name: userProfile.name || user.displayName || 'Staff',
+              email: user.email || '',
+              role: role === 'super_admin' || role === 'admin' ? role : 'moderator',
+            },
+            {
+              driveFileId: uploaded.driveFileId,
+              folderId: uploaded.folderId,
+              folderName: uploaded.folderName,
+              category: uploaded.category,
+              fileName: uploaded.fileName,
+              mimeType: uploaded.mimeType,
+              fileSize: uploaded.fileSize,
+              sha256: uploaded.sha256,
+              isPrivate: true,
+              previewUrl: uploaded.previewUrl,
+              uploadDate: uploaded.uploadDateIso,
+              relatedEntityType: 'paymentRequest',
+              relatedEntityId: transactionId.trim(),
+            }
           );
+          uploadedUrl = uploaded.previewUrl;
+        } else {
+          const compact = await prepareFallbackDataUrlForFirestore(screenshotFile, 'payment_screenshot');
+          uploadedUrl = compact.dataUrl;
+          setUploadProgress(100);
         }
       }
 
@@ -164,10 +228,13 @@ export const PaymentPortalPage: React.FC = () => {
       setAmount('');
       setTransactionId('');
       setScreenshotFile(null);
+      setScreenshotProcessed(null);
+      setUploadProgress(0);
       setScreenshotURL('');
       setRemarks('');
     } catch (err) {
       setSubmitError(formatReadableError(err, 'পেমেন্ট রিকোয়েস্ট জমা দেওয়া যায়নি।'));
+      setUploadProgress(0);
     } finally {
       setSubmitting(false);
     }
@@ -617,36 +684,59 @@ export const PaymentPortalPage: React.FC = () => {
               </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-[#172D25] mb-1.5">
-                8. Transaction Screenshot (অপশনাল স্ক্রিনশট আপলোড বা লিংক)
-              </label>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-[#172D25]">
+                  8. Transaction Screenshot (অপশনাল স্ক্রিনশট আপলোড বা লিংক)
+                </label>
+                <span className="text-[11px] font-semibold text-[#075B43]">
+                  Max: 300 KB (307,200 bytes) · Formats: JPG, PNG, WebP (Legible TrxID)
+                </span>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-dashed border-[#075B43]/30 bg-[#F3F7F4] text-xs font-medium text-[#075B43] cursor-pointer hover:bg-[#e5efe8]">
-                  <Upload className="w-4 h-4" />
+                  <Upload className="w-4 h-4 shrink-0" />
                   <span className="truncate">
-                    {screenshotFile ? screenshotFile.name : 'Upload Screenshot (Max 250 KB)'}
+                    {optimizingScreenshot
+                      ? 'Optimizing & Checking 300 KB limit...'
+                      : screenshotFile
+                        ? screenshotFile.name
+                        : 'Upload Screenshot (Max 300 KB)'}
                   </span>
                   <input
                     type="file"
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp"
                     className="hidden"
-                    onChange={(e) => {
+                    onChange={async (e) => {
                       const f = e.target.files?.[0] || null;
                       e.target.value = '';
+                      setScreenshotError(null);
+                      setUploadProgress(0);
+                      if (screenshotProcessed?.previewObjectUrl) {
+                        URL.revokeObjectURL(screenshotProcessed.previewObjectUrl);
+                      }
+                      setScreenshotProcessed(null);
+
                       if (!f) {
                         setScreenshotFile(null);
-                        setScreenshotError(null);
                         return;
                       }
-                      const err = validateUploadFile(f, 'image');
-                      if (err) {
-                        setScreenshotError(err);
-                        setScreenshotFile(null);
-                        return;
-                      }
-                      setScreenshotError(null);
                       setScreenshotFile(f);
+                      setOptimizingScreenshot(true);
+                      try {
+                        const opt = await prepareOptimizedFileForDrive(f, 'payment_screenshot');
+                        setScreenshotProcessed(opt);
+                      } catch (err) {
+                        setScreenshotError(
+                          formatReadableError(
+                            err,
+                            'স্ক্রিনশটটি ৩০০ KB সীমার মধ্যে প্রক্রিয়া করা যায়নি।'
+                          )
+                        );
+                      } finally {
+                        setOptimizingScreenshot(false);
+                      }
                     }}
                   />
                 </label>
@@ -658,8 +748,64 @@ export const PaymentPortalPage: React.FC = () => {
                   className="w-full px-3.5 py-2.5 rounded-xl border border-[#075B43]/20 text-xs"
                 />
               </div>
+
+              {screenshotProcessed && !optimizingScreenshot && (
+                <div className="rounded-xl bg-[#F3F7F4] border border-[#075B43]/15 p-3 flex flex-wrap items-center gap-3">
+                  {screenshotProcessed.previewObjectUrl && (
+                    <img
+                      src={screenshotProcessed.previewObjectUrl}
+                      alt="Screenshot Preview"
+                      className="w-12 h-12 rounded-lg object-cover border border-[#075B43]/20"
+                    />
+                  )}
+                  <div className="flex-1 min-w-[180px] text-[11px] space-y-0.5">
+                    <p className="font-semibold text-[#172D25]">
+                      Selected: {formatBytesReadable(screenshotProcessed.originalBytes)} → Optimized:{' '}
+                      <span className="text-[#075B43]">
+                        {formatBytesReadable(screenshotProcessed.compressedBytes)}
+                      </span>{' '}
+                      / 300 KB
+                    </p>
+                    <p className="text-[#15966B] font-medium">
+                      {screenshotProcessed.compressionSummary} · TrxID &amp; Amount legibility preserved
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (screenshotProcessed.previewObjectUrl) {
+                        URL.revokeObjectURL(screenshotProcessed.previewObjectUrl);
+                      }
+                      setScreenshotFile(null);
+                      setScreenshotProcessed(null);
+                      setScreenshotError(null);
+                    }}
+                    className="text-xs text-red-700 font-semibold hover:underline"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+
+              {submitting && screenshotFile && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] font-semibold text-[#075B43]">
+                    <span>Uploading Screenshot...</span>
+                    <span className="font-mono-num">{uploadProgress}%</span>
+                  </div>
+                  <div className="w-full h-2 rounded-full bg-[#075B43]/15 overflow-hidden">
+                    <div
+                      className="h-full bg-[#075B43] transition-all duration-200"
+                      style={{ width: `${uploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
               {screenshotError && (
-                <p className="text-xs text-red-700 mt-1.5 font-medium">{screenshotError}</p>
+                <p className="text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl px-3 py-2 font-medium">
+                  {screenshotError}
+                </p>
               )}
             </div>
 
@@ -678,10 +824,17 @@ export const PaymentPortalPage: React.FC = () => {
 
             <button
               type="submit"
-              disabled={submitting || activeMembers.length === 0}
-              className="w-full py-3.5 px-6 rounded-xl bg-[#075B43] text-white text-sm font-bold hover:bg-[#15966B] disabled:opacity-50 transition-colors"
+              disabled={
+                submitting ||
+                optimizingScreenshot ||
+                Boolean(screenshotError) ||
+                activeMembers.length === 0
+              }
+              className="w-full py-3.5 px-6 rounded-xl bg-[#075B43] text-white text-sm font-bold hover:bg-[#15966B] disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
-              {submitting ? 'Submitting Request...' : '10. Submit Payment Request · পেমেন্ট রিকোয়েস্ট পাঠান'}
+              {submitting
+                ? 'Submitting Request...'
+                : '10. Submit Payment Request · পেমেন্ট রিকোয়েস্ট পাঠান'}
             </button>
           </form>
         </div>

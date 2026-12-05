@@ -14,12 +14,22 @@ import {
   deleteEvent,
   deleteGalleryAlbum,
   deleteNotice,
+  recordDriveFileMetadata,
   saveActivity,
+  saveDriveOrganizationConfig,
   saveEvent,
   saveGalleryAlbum,
   saveNotice,
 } from '../../lib/dbService';
-import { formatReadableError, uploadFileToStorage, validateUploadFile } from '../../lib/uploadService';
+import { ensureDriveFoldersApi, uploadFileToDriveApi } from '../../lib/driveClient';
+import { DRIVE_CATEGORY_SPECS, formatBytesReadable } from '../../lib/driveConstants';
+import {
+  formatReadableError,
+  prepareFallbackDataUrlForFirestore,
+  prepareOptimizedFileForDrive,
+  ProcessedUploadFile,
+} from '../../lib/uploadService';
+import { DriveMediaUploader } from '../../components/DriveMediaUploader';
 import { formatBDT, getDhakaNowParts } from '../../lib/formatters';
 
 function useActor() {
@@ -67,7 +77,6 @@ export const ActivitiesManager: React.FC = () => {
   const [beneficiaries, setBeneficiaries] = useState('0');
   const [status, setStatus] = useState<'draft' | 'published'>('published');
   const [coverImage, setCoverImage] = useState(DEFAULT_ACTIVITY_IMG);
-  const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,7 +92,6 @@ export const ActivitiesManager: React.FC = () => {
     setBeneficiaries('0');
     setStatus('published');
     setCoverImage(DEFAULT_ACTIVITY_IMG);
-    setFile(null);
     setOpen(true);
   };
 
@@ -99,7 +107,6 @@ export const ActivitiesManager: React.FC = () => {
     setBeneficiaries(String(a.beneficiaries ?? 0));
     setStatus(a.status || 'published');
     setCoverImage(a.coverImage || DEFAULT_ACTIVITY_IMG);
-    setFile(null);
     setOpen(true);
   };
 
@@ -108,13 +115,11 @@ export const ActivitiesManager: React.FC = () => {
     setError(null);
     setSaving(true);
     try {
-      let img = coverImage;
-      if (file) img = await uploadFileToStorage(file, 'media/activities', 'image');
       await saveActivity(actor, {
         activityId: editing?.activityId,
         title,
         category,
-        coverImage: img,
+        coverImage: coverImage.trim() || DEFAULT_ACTIVITY_IMG,
         date,
         location,
         description,
@@ -128,7 +133,6 @@ export const ActivitiesManager: React.FC = () => {
       setTitle('');
       setLocation('');
       setDescription('');
-      setFile(null);
     } catch (err) {
       setError(formatReadableError(err, 'Failed to save activity.'));
     } finally {
@@ -255,38 +259,29 @@ export const ActivitiesManager: React.FC = () => {
                 <input type="number" min={0} placeholder="Beneficiaries" value={beneficiaries} onChange={(e) => setBeneficiaries(e.target.value)} className="px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm" />
               </div>
               <textarea rows={3} required placeholder="Description..." value={description} onChange={(e) => setDescription(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm" />
-              <div className="grid grid-cols-2 gap-3">
-                <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed text-xs cursor-pointer">
-                  <Upload className="w-4 h-4" />
-                  <span className="truncate">{file ? file.name : editing ? 'Change Cover Image (Max 250 KB)' : 'Upload Cover Image (Max 250 KB)'}</span>
+              <div className="space-y-3">
+                <DriveMediaUploader
+                  category="social_activity"
+                  value={coverImage}
+                  onChange={(url) => setCoverImage(url)}
+                  relatedEntityType="activity"
+                  relatedEntityId={editing?.activityId || undefined}
+                  allowLocalFallback
+                />
+                <div className="grid grid-cols-2 gap-3">
                   <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const selected = e.target.files?.[0] || null;
-                      e.target.value = '';
-                      if (!selected) {
-                        setFile(null);
-                        return;
-                      }
-                      const err = validateUploadFile(selected, 'image');
-                      if (err) {
-                        setError(err);
-                        setFile(null);
-                        return;
-                      }
-                      setError(null);
-                      setFile(selected);
-                    }}
+                    type="text"
+                    value={coverImage.startsWith('data:') ? '' : coverImage}
+                    onChange={(e) => setCoverImage(e.target.value)}
+                    placeholder={coverImage.startsWith('data:') ? 'Optimized cover ready' : 'Or Cover Image Path / URL'}
+                    className="px-3 py-2 rounded-xl border border-[#075B43]/20 text-xs"
                   />
-                </label>
-                <select value={status} onChange={(e) => setStatus(e.target.value as 'draft' | 'published')} className="px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm bg-white">
-                  <option value="published">Published</option>
-                  <option value="draft">Draft</option>
-                </select>
+                  <select value={status} onChange={(e) => setStatus(e.target.value as 'draft' | 'published')} className="px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm bg-white">
+                    <option value="published">Published</option>
+                    <option value="draft">Draft</option>
+                  </select>
+                </div>
               </div>
-              <input type="text" value={coverImage} onChange={(e) => setCoverImage(e.target.value)} placeholder="Cover Image Path / URL" className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-xs" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setOpen(false)} className="px-4 py-2 rounded-xl border text-sm">Cancel</button>
                 <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-[#075B43] text-white text-sm font-semibold">
@@ -335,8 +330,9 @@ export const ActivitiesManager: React.FC = () => {
 // =========================================================
 export const GalleryManager: React.FC = () => {
   const actor = useActor();
-  const { isAdmin, hasPermission } = useAuth();
-  const { gallery } = useData();
+  const { isAdmin, hasPermission, connectGoogleDrive, getDriveAccessToken, driveTokenReady, driveAccountEmail } =
+    useAuth();
+  const { gallery, driveConfig } = useData();
   const { dateIso } = getDhakaNowParts();
   const canManage = isAdmin || hasPermission('manage_gallery');
 
@@ -350,11 +346,19 @@ export const GalleryManager: React.FC = () => {
   const [category, setCategory] = useState('Social Welfare');
   const [coverImage, setCoverImage] = useState(DEFAULT_GALLERY_IMG);
   const [existingPhotos, setExistingPhotos] = useState<GalleryPhotoItem[]>([]);
-  const [files, setFiles] = useState<FileList | null>(null);
+  const [queuedProcessed, setQueuedProcessed] = useState<ProcessedUploadFile[]>([]);
+  const [optimizingQueue, setOptimizingQueue] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
   const [caption, setCaption] = useState('');
   const [archived, setArchived] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const clearQueuedProcessed = (items: ProcessedUploadFile[]) => {
+    items.forEach((p) => {
+      if (p.previewObjectUrl) URL.revokeObjectURL(p.previewObjectUrl);
+    });
+  };
 
   const openCreate = () => {
     setEditing(null);
@@ -363,7 +367,9 @@ export const GalleryManager: React.FC = () => {
     setCategory('Social Welfare');
     setCoverImage(DEFAULT_GALLERY_IMG);
     setExistingPhotos([]);
-    setFiles(null);
+    clearQueuedProcessed(queuedProcessed);
+    setQueuedProcessed([]);
+    setUploadProgress(0);
     setCaption('');
     setArchived(false);
     setOpen(true);
@@ -376,7 +382,9 @@ export const GalleryManager: React.FC = () => {
     setCategory(g.category || 'Social Welfare');
     setCoverImage(g.coverImage || DEFAULT_GALLERY_IMG);
     setExistingPhotos(g.photos || []);
-    setFiles(null);
+    clearQueuedProcessed(queuedProcessed);
+    setQueuedProcessed([]);
+    setUploadProgress(0);
     setCaption(g.photos?.[0]?.caption || '');
     setArchived(Boolean(g.archived));
     setOpen(true);
@@ -385,17 +393,78 @@ export const GalleryManager: React.FC = () => {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    const maxBytes = DRIVE_CATEGORY_SPECS.event_photo.maxBytes;
+    if (queuedProcessed.some((p) => p.compressedBytes > maxBytes)) {
+      setError('One or more photos exceed the strict 2 MB event photo limit. Upload blocked.');
+      return;
+    }
+
     setSaving(true);
+    setUploadProgress(0);
     try {
       const photos: GalleryPhotoItem[] = editing ? [...existingPhotos] : [];
-      if (files && files.length > 0) {
-        const remainingSlots = Math.max(1, 8 - photos.length);
-        const countToAdd = Math.min(files.length, remainingSlots);
-        const totalExpected = Math.max(1, photos.length + countToAdd);
-        const maxPerPhoto = Math.min(120000, Math.floor(600000 / totalExpected));
-        for (let i = 0; i < countToAdd; i++) {
-          const url = await uploadFileToStorage(files[i], 'media/gallery', 'image', maxPerPhoto);
-          photos.push({ url, caption: caption || title });
+      if (queuedProcessed.length > 0) {
+        let token = getDriveAccessToken();
+        if (!token && !driveTokenReady) {
+          const connected = await connectGoogleDrive(driveConfig?.accountEmail || driveAccountEmail || undefined).catch(
+            () => null
+          );
+          token = connected?.accessToken || null;
+        }
+
+        let folderId = driveConfig?.subfolders?.['04_Event_Photos'];
+        if (token && !folderId) {
+          const ensured = await ensureDriveFoldersApi(token);
+          folderId = ensured.subfolders['04_Event_Photos'];
+          await saveDriveOrganizationConfig(actor, {
+            accountEmail: ensured.driveUser.emailAddress || driveAccountEmail || 'Organizational Drive',
+            rootFolderId: ensured.rootFolderId,
+            rootFolderName: ensured.rootFolderName,
+            subfolders: ensured.subfolders,
+            quotaLimitBytes: ensured.storageQuota.limit ? Number(ensured.storageQuota.limit) : undefined,
+            quotaUsageBytes: ensured.storageQuota.usage ? Number(ensured.storageQuota.usage) : undefined,
+          }).catch(() => undefined);
+        }
+
+        for (let i = 0; i < queuedProcessed.length; i++) {
+          const item = queuedProcessed[i];
+          if (token) {
+            const uploaded = await uploadFileToDriveApi({
+              blob: item.blob,
+              fileName: item.fileName,
+              mimeType: item.mimeType,
+              category: 'event_photo',
+              driveAccessToken: token,
+              folderId,
+              relatedEntityType: 'galleryAlbum',
+              relatedEntityId: editing?.albumId || title,
+              allowDuplicate: true,
+              onProgress: (pct) => {
+                const overall = Math.round(((i + pct / 100) / queuedProcessed.length) * 100);
+                setUploadProgress(overall);
+              },
+            });
+            await recordDriveFileMetadata(actor, {
+              driveFileId: uploaded.driveFileId,
+              folderId: uploaded.folderId,
+              folderName: uploaded.folderName,
+              category: uploaded.category,
+              fileName: uploaded.fileName,
+              mimeType: uploaded.mimeType,
+              fileSize: uploaded.fileSize,
+              sha256: uploaded.sha256,
+              isPrivate: uploaded.isPrivate,
+              previewUrl: uploaded.previewUrl,
+              uploadDate: uploaded.uploadDateIso,
+              relatedEntityType: 'galleryAlbum',
+              relatedEntityId: editing?.albumId || title,
+            });
+            photos.push({ url: uploaded.previewUrl, caption: caption || title });
+          } else {
+            const fallback = await prepareFallbackDataUrlForFirestore(item.file, 'event_photo');
+            photos.push({ url: fallback.dataUrl, caption: caption || title });
+            setUploadProgress(Math.round(((i + 1) / queuedProcessed.length) * 100));
+          }
         }
       } else if (photos.length === 0) {
         photos.push({ url: coverImage, caption: caption || title });
@@ -419,7 +488,8 @@ export const GalleryManager: React.FC = () => {
       setOpen(false);
       setEditing(null);
       setTitle('');
-      setFiles(null);
+      clearQueuedProcessed(queuedProcessed);
+      setQueuedProcessed([]);
       setExistingPhotos([]);
     } catch (err) {
       setError(formatReadableError(err, 'Failed to save album.'));
@@ -554,37 +624,81 @@ export const GalleryManager: React.FC = () => {
                   </div>
                 </div>
               )}
-              <label className="flex items-center justify-center gap-2 px-3 py-3 rounded-xl border border-dashed text-xs cursor-pointer">
-                <Upload className="w-4 h-4" />
-                <span>
-                  {files ? `${files.length} files selected` : editing ? 'Add More Photos (up to 8, Max 250 KB each)' : 'Upload Multiple Photos (Max 250 KB each)'}
-                </span>
-                <input
-                  type="file"
-                  multiple
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => {
-                    const selectedList = e.target.files;
-                    if (!selectedList || selectedList.length === 0) {
-                      setFiles(null);
-                      return;
-                    }
-                    for (const f of Array.from(selectedList)) {
-                      const err = validateUploadFile(f, 'image');
-                      if (err) {
-                        setError(`${f.name}: ${err}`);
-                        setFiles(null);
-                        e.target.value = '';
-                        return;
+              <div className="space-y-2">
+                <p className="text-[11px] text-[#172D25]/65">
+                  Max Size: <strong className="text-[#075B43]">2 MB</strong> per photo · JPG, PNG, WebP · Auto-resized ≤ 1600 px · Target: 04_Event_Photos
+                </p>
+                <label className="flex items-center justify-center gap-2 px-3 py-3 rounded-xl border border-dashed border-[#075B43]/30 bg-[#F3F7F4]/60 text-xs cursor-pointer">
+                  <Upload className="w-4 h-4 text-[#075B43]" />
+                  <span>
+                    {optimizingQueue
+                      ? 'Optimizing selected photos...'
+                      : queuedProcessed.length > 0
+                        ? `${queuedProcessed.length} photo(s) optimized & ready`
+                        : editing
+                          ? 'Add More Photos (up to 12, Max 2 MB each)'
+                          : 'Upload Event Photos (Max 2 MB each)'}
+                  </span>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const selectedList = e.target.files;
+                      e.target.value = '';
+                      clearQueuedProcessed(queuedProcessed);
+                      setQueuedProcessed([]);
+                      setError(null);
+                      if (!selectedList || selectedList.length === 0) return;
+
+                      setOptimizingQueue(true);
+                      try {
+                        const list: ProcessedUploadFile[] = [];
+                        for (const f of Array.from(selectedList).slice(0, 12)) {
+                          const opt = await prepareOptimizedFileForDrive(f, 'event_photo');
+                          list.push(opt);
+                        }
+                        setQueuedProcessed(list);
+                      } catch (err) {
+                        setError(formatReadableError(err, 'One or more photos exceeded 2 MB or failed optimization.'));
+                      } finally {
+                        setOptimizingQueue(false);
                       }
-                    }
-                    setError(null);
-                    setFiles(selectedList);
-                  }}
-                />
-              </label>
-              <input placeholder="Or Cover Image Path/URL" value={coverImage} onChange={(e) => setCoverImage(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-xs" />
+                    }}
+                  />
+                </label>
+
+                {queuedProcessed.length > 0 && (
+                  <div className="rounded-xl bg-[#F3F7F4] border border-[#075B43]/15 p-2.5 space-y-1.5 text-[11px]">
+                    {queuedProcessed.map((p, idx) => (
+                      <div key={idx} className="flex items-center justify-between gap-2">
+                        <span className="truncate font-medium text-[#172D25]">{p.fileName}</span>
+                        <span className="font-mono-num text-[#075B43] shrink-0">
+                          {formatBytesReadable(p.originalBytes)} → {formatBytesReadable(p.compressedBytes)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {saving && queuedProcessed.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="flex justify-between text-[11px] font-semibold text-[#075B43]">
+                      <span>Uploading photos to Google Drive...</span>
+                      <span className="font-mono-num">{uploadProgress}%</span>
+                    </div>
+                    <div className="w-full h-2 rounded-full bg-[#075B43]/12 overflow-hidden">
+                      <div
+                        className="h-full bg-[#075B43] transition-all"
+                        style={{ width: `${uploadProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <input placeholder="Or Cover Image Path/URL" value={coverImage.startsWith('data:') ? '' : coverImage} onChange={(e) => setCoverImage(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-xs" />
               {editing && (
                 <label className="flex items-center gap-2 text-xs text-[#172D25]/80">
                   <input
@@ -598,8 +712,8 @@ export const GalleryManager: React.FC = () => {
               )}
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setOpen(false)} className="px-4 py-2 rounded-xl border text-sm">Cancel</button>
-                <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-[#075B43] text-white text-sm font-semibold">
-                  {saving ? 'Saving...' : editing ? 'Update Album' : 'Create Album'}
+                <button type="submit" disabled={saving || optimizingQueue || Boolean(error)} className="px-5 py-2 rounded-xl bg-[#075B43] text-white text-sm font-semibold disabled:opacity-50">
+                  {saving ? 'Saving...' : optimizingQueue ? 'Optimizing...' : editing ? 'Update Album' : 'Create Album'}
                 </button>
               </div>
             </form>
@@ -666,7 +780,6 @@ export const EventsManager: React.FC = () => {
   const [contactPerson, setContactPerson] = useState('');
   const [registrationInfo, setRegistrationInfo] = useState('');
   const [coverImage, setCoverImage] = useState(DEFAULT_EVENT_IMG);
-  const [file, setFile] = useState<File | null>(null);
   const [published, setPublished] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -685,7 +798,6 @@ export const EventsManager: React.FC = () => {
     setContactPerson('');
     setRegistrationInfo('');
     setCoverImage(DEFAULT_EVENT_IMG);
-    setFile(null);
     setPublished(true);
     setOpen(true);
   };
@@ -704,7 +816,6 @@ export const EventsManager: React.FC = () => {
     setContactPerson(evt.contactPerson || '');
     setRegistrationInfo(evt.registrationInfo || '');
     setCoverImage(evt.coverImage || DEFAULT_EVENT_IMG);
-    setFile(null);
     setPublished(evt.published !== false);
     setOpen(true);
   };
@@ -714,13 +825,11 @@ export const EventsManager: React.FC = () => {
     setError(null);
     setSaving(true);
     try {
-      let img = coverImage;
-      if (file) img = await uploadFileToStorage(file, 'media/events', 'image');
       await saveEvent(actor, {
         eventId: editing?.eventId,
         title,
         eventType,
-        coverImage: img,
+        coverImage: coverImage.trim() || DEFAULT_EVENT_IMG,
         date,
         time,
         venue,
@@ -736,7 +845,6 @@ export const EventsManager: React.FC = () => {
       setTitle('');
       setVenue('');
       setDescription('');
-      setFile(null);
     } catch (err) {
       setError(formatReadableError(err, 'Failed to save event.'));
     } finally {
@@ -855,43 +963,34 @@ export const EventsManager: React.FC = () => {
               <input placeholder="Contact Person" value={contactPerson} onChange={(e) => setContactPerson(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm" />
               <input placeholder="Registration Instructions" value={registrationInfo} onChange={(e) => setRegistrationInfo(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm" />
               <textarea rows={3} required placeholder="Description..." value={description} onChange={(e) => setDescription(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm" />
-              <div className="grid grid-cols-2 gap-3 items-center">
-                <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed text-xs cursor-pointer">
-                  <Upload className="w-4 h-4" />
-                  <span className="truncate">{file ? file.name : editing ? 'Change Banner Image (Max 250 KB)' : 'Upload Banner Image (Max 250 KB)'}</span>
+              <div className="space-y-3">
+                <DriveMediaUploader
+                  category="event_banner"
+                  value={coverImage}
+                  onChange={(url) => setCoverImage(url)}
+                  relatedEntityType="event"
+                  relatedEntityId={editing?.eventId || undefined}
+                  allowLocalFallback
+                />
+                <div className="grid grid-cols-2 gap-3 items-center">
                   <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => {
-                      const selected = e.target.files?.[0] || null;
-                      e.target.value = '';
-                      if (!selected) {
-                        setFile(null);
-                        return;
-                      }
-                      const err = validateUploadFile(selected, 'image');
-                      if (err) {
-                        setError(err);
-                        setFile(null);
-                        return;
-                      }
-                      setError(null);
-                      setFile(selected);
-                    }}
+                    type="text"
+                    value={coverImage.startsWith('data:') ? '' : coverImage}
+                    onChange={(e) => setCoverImage(e.target.value)}
+                    placeholder={coverImage.startsWith('data:') ? 'Optimized 16:9 banner ready' : 'Or Banner Image Path / URL'}
+                    className="px-3 py-2 rounded-xl border border-[#075B43]/20 text-xs"
                   />
-                </label>
-                <label className="flex items-center gap-2 text-xs text-[#172D25]/80">
-                  <input
-                    type="checkbox"
-                    checked={published}
-                    onChange={(e) => setPublished(e.target.checked)}
-                    className="accent-[#075B43]"
-                  />
-                  Published on website
-                </label>
+                  <label className="flex items-center gap-2 text-xs text-[#172D25]/80">
+                    <input
+                      type="checkbox"
+                      checked={published}
+                      onChange={(e) => setPublished(e.target.checked)}
+                      className="accent-[#075B43]"
+                    />
+                    Published on website
+                  </label>
+                </div>
               </div>
-              <input type="text" value={coverImage} onChange={(e) => setCoverImage(e.target.value)} placeholder="Banner Image Path / URL" className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-xs" />
               <div className="flex justify-end gap-2">
                 <button type="button" onClick={() => setOpen(false)} className="px-4 py-2 rounded-xl border text-sm">Cancel</button>
                 <button type="submit" disabled={saving} className="px-5 py-2 rounded-xl bg-[#075B43] text-white text-sm font-semibold">

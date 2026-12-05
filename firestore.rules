@@ -482,6 +482,45 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidDriveFileRecord(data) {
+      return data.keys().hasAll(['recordId', 'driveFileId', 'folderId', 'folderName', 'category', 'fileName', 'mimeType', 'fileSize', 'sha256', 'isPrivate', 'previewUrl', 'uploadedBy', 'uploadedByName', 'uploadDate', 'status', 'createdAt'])
+        && data.keys().hasOnly(['recordId', 'driveFileId', 'folderId', 'folderName', 'category', 'fileName', 'mimeType', 'fileSize', 'sha256', 'isPrivate', 'previewUrl', 'uploadedBy', 'uploadedByName', 'uploadDate', 'relatedEntityType', 'relatedEntityId', 'status', 'deletedBy', 'deletedAt', 'createdAt'])
+        && isValidId(data.recordId)
+        && isValidId(data.driveFileId)
+        && isValidId(data.folderId)
+        && data.folderName is string && data.folderName.size() >= 3 && data.folderName.size() <= 80
+        && data.category in ['member_photo', 'payment_screenshot', 'event_banner', 'event_photo', 'social_activity', 'other_image', 'financial_report', 'expense_receipt', 'association_document', 'backup']
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && data.mimeType is string && data.mimeType.size() >= 3 && data.mimeType.size() <= 120
+        && data.fileSize is int && data.fileSize > 0 && data.fileSize <= 2621440
+        && data.sha256 is string && data.sha256.size() >= 32 && data.sha256.size() <= 128
+        && data.isPrivate is bool
+        && data.previewUrl is string && data.previewUrl.size() >= 4 && data.previewUrl.size() <= 300 && data.previewUrl[0:1] == '/'
+        && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128
+        && data.uploadedByName is string && data.uploadedByName.size() >= 1 && data.uploadedByName.size() <= 120
+        && data.uploadDate is string && data.uploadDate.size() >= 4 && data.uploadDate.size() <= 40
+        && (!('relatedEntityType' in data) || (data.relatedEntityType is string && data.relatedEntityType.size() <= 60))
+        && (!('relatedEntityId' in data) || (data.relatedEntityId is string && data.relatedEntityId.size() <= 128))
+        && data.status in ['active', 'deleted']
+        && (!('deletedBy' in data) || (data.deletedBy is string && data.deletedBy.size() <= 128))
+        && (!('deletedAt' in data) || data.deletedAt is timestamp)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDriveOrganizationConfig(data) {
+      return data.keys().hasAll(['accountEmail', 'rootFolderId', 'rootFolderName', 'subfolders', 'updatedBy', 'updatedByName', 'updatedAt'])
+        && data.keys().hasOnly(['accountEmail', 'rootFolderId', 'rootFolderName', 'subfolders', 'quotaLimitBytes', 'quotaUsageBytes', 'updatedBy', 'updatedByName', 'updatedAt'])
+        && data.accountEmail is string && data.accountEmail.size() >= 3 && data.accountEmail.size() <= 180
+        && isValidId(data.rootFolderId)
+        && data.rootFolderName is string && data.rootFolderName.size() >= 3 && data.rootFolderName.size() <= 120
+        && data.subfolders is map
+        && (!('quotaLimitBytes' in data) || (data.quotaLimitBytes is int && data.quotaLimitBytes >= 0))
+        && (!('quotaUsageBytes' in data) || (data.quotaUsageBytes is int && data.quotaUsageBytes >= 0))
+        && data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128
+        && data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120
+        && data.updatedAt == request.time;
+    }
+
     // =========================================================
     // COLLECTION MATCH RULES
     // =========================================================
@@ -669,10 +708,7 @@ service cloud.firestore {
         && !('depositId' in incoming())
         && exists(/databases/$(database)/documents/members/$(incoming().memberId));
       allow update: if isValidId(requestId)
-        && hasPermission('approve_payments')
         && isValidPaymentRequest(incoming())
-        && existing().status == 'pending'
-        && incoming().status in ['approved', 'rejected']
         && incoming().requestId == existing().requestId
         && incoming().referenceCode == existing().referenceCode
         && incoming().memberId == existing().memberId
@@ -680,9 +716,21 @@ service cloud.firestore {
         && incoming().amountPoisha == existing().amountPoisha
         && incoming().transactionId == existing().transactionId
         && incoming().submittedAt == existing().submittedAt
-        && incoming().reviewedBy == request.auth.uid
-        && incoming().reviewedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'rejectionReason', 'depositId']);
+        && (
+          (
+            hasPermission('approve_payments')
+            && existing().status == 'pending'
+            && incoming().status in ['approved', 'rejected']
+            && incoming().reviewedBy == request.auth.uid
+            && incoming().reviewedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedByName', 'reviewedAt', 'rejectionReason', 'depositId'])
+          ) || (
+            isStaff()
+            && incoming().status == existing().status
+            && incoming().screenshotURL is string
+            && incoming().diff(existing()).affectedKeys().hasOnly(['screenshotURL'])
+          )
+        );
       allow delete: if isValidId(requestId) && (isAdmin() || hasPermission('approve_payments') || hasPermission('manage_finances'));
     }
 
@@ -925,6 +973,51 @@ service cloud.firestore {
         && incoming().subId == existing().subId
         && incoming().deviceSecret == existing().deviceSecret;
       allow delete: if isValidId(subId) && isStaff();
+    }
+
+    match /driveFiles/{recordId} {
+      allow get: if isValidId(recordId) && isStaff();
+      allow list: if isStaff();
+      allow create: if isValidId(recordId)
+        && isStaff()
+        && isValidDriveFileRecord(incoming())
+        && incoming().recordId == recordId
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().status == 'active';
+      allow update: if isValidId(recordId)
+        && isValidDriveFileRecord(incoming())
+        && incoming().recordId == existing().recordId
+        && incoming().driveFileId == existing().driveFileId
+        && incoming().folderId == existing().folderId
+        && incoming().uploadedBy == existing().uploadedBy
+        && incoming().createdAt == existing().createdAt
+        && (
+          (
+            isStaff()
+            && existing().status == 'active'
+            && incoming().status == 'deleted'
+            && incoming().deletedBy == request.auth.uid
+            && incoming().deletedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deletedBy', 'deletedAt'])
+          ) || (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'deletedBy', 'deletedAt', 'relatedEntityType', 'relatedEntityId', 'fileName'])
+          )
+        );
+      allow delete: if false;
+    }
+
+    match /driveConfig/{docId} {
+      allow get: if isValidId(docId) && docId == 'organization' && isStaff();
+      allow list: if isStaff();
+      allow create, update: if isValidId(docId)
+        && docId == 'organization'
+        && (isAdmin() || hasPermission('manage_settings') || hasPermission('manage_reports'))
+        && isValidDriveOrganizationConfig(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Plus, RotateCcw, Tags, Upload, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Plus, RotateCcw, Tags, X, XCircle } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { Expense } from '../../types/ffa';
@@ -10,7 +10,9 @@ import {
   reverseExpense,
   toggleExpenseCategory,
 } from '../../lib/dbService';
-import { formatReadableError, uploadFileToStorage, validateUploadFile } from '../../lib/uploadService';
+import { formatReadableError } from '../../lib/uploadService';
+import { DriveMediaUploader } from '../../components/DriveMediaUploader';
+import { SecureDrivePreviewModal, SecurePreviewTarget } from '../../components/SecureDrivePreviewModal';
 import { formatBDT, getDhakaNowParts } from '../../lib/formatters';
 
 export const ExpensesManager: React.FC = () => {
@@ -31,8 +33,8 @@ export const ExpensesManager: React.FC = () => {
   const [beneficiaryDetails, setBeneficiaryDetails] = useState('');
   const [description, setDescription] = useState('');
   const [activityId, setActivityId] = useState('');
-  const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [receiptURL, setReceiptURL] = useState('');
+  const [previewTarget, setPreviewTarget] = useState<SecurePreviewTarget | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -65,10 +67,7 @@ export const ExpensesManager: React.FC = () => {
     }
     setSaving(true);
     try {
-      let finalReceipt = receiptURL.trim();
-      if (receiptFile) {
-        finalReceipt = await uploadFileToStorage(receiptFile, 'receipts', 'receipt');
-      }
+      const finalReceipt = receiptURL.trim();
       const linkedAct = activities.find((a) => a.activityId === activityId);
 
       await createExpense(actor, {
@@ -91,7 +90,6 @@ export const ExpensesManager: React.FC = () => {
       setLocation('');
       setBeneficiaryDetails('');
       setDescription('');
-      setReceiptFile(null);
       setReceiptURL('');
     } catch (err) {
       setError(formatReadableError(err, 'Failed to save expense.'));
@@ -178,14 +176,20 @@ export const ExpensesManager: React.FC = () => {
                         {exp.date} {exp.location ? `· ${exp.location}` : ''}
                       </p>
                       {exp.receiptURL && (
-                        <a
-                          href={exp.receiptURL}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-[11px] text-[#075B43] underline"
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewTarget({
+                              fileName: `${exp.expenseId}_Receipt`,
+                              category: 'expense_receipt',
+                              isPrivate: exp.receiptURL?.startsWith('/api/drive/files/'),
+                              previewUrl: exp.receiptURL!,
+                            })
+                          }
+                          className="text-[11px] text-[#075B43] underline font-semibold"
                         >
                           View Receipt
-                        </a>
+                        </button>
                       )}
                     </td>
                     <td className="px-4 py-3.5 text-xs">
@@ -362,37 +366,20 @@ export const ExpensesManager: React.FC = () => {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="flex items-center justify-center gap-2 px-3 py-2 rounded-xl border border-dashed border-[#075B43]/30 text-xs cursor-pointer">
-                  <Upload className="w-4 h-4 text-[#075B43]" />
-                  <span className="truncate">{receiptFile ? receiptFile.name : 'Upload Receipt (Image ≤ 250 KB / PDF)'}</span>
-                  <input
-                    type="file"
-                    accept="image/*,application/pdf"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0] || null;
-                      e.target.value = '';
-                      if (!f) {
-                        setReceiptFile(null);
-                        return;
-                      }
-                      const err = validateUploadFile(f, 'receipt');
-                      if (err) {
-                        setError(err);
-                        setReceiptFile(null);
-                        return;
-                      }
-                      setError(null);
-                      setReceiptFile(f);
-                    }}
-                  />
-                </label>
+              <div className="space-y-2">
+                <DriveMediaUploader
+                  category="expense_receipt"
+                  value={receiptURL}
+                  onChange={(url) => setReceiptURL(url)}
+                  relatedEntityType="expense"
+                  relatedEntityId={title || undefined}
+                  allowLocalFallback
+                />
                 <input
                   type="url"
-                  value={receiptURL}
+                  value={receiptURL.startsWith('data:') ? '' : receiptURL}
                   onChange={(e) => setReceiptURL(e.target.value)}
-                  placeholder="Or paste receipt URL..."
+                  placeholder={receiptURL.startsWith('data:') ? 'Compressed receipt ready' : 'Or paste receipt URL...'}
                   className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-xs"
                 />
               </div>
@@ -498,6 +485,10 @@ export const ExpensesManager: React.FC = () => {
           </form>
         </div>
       )}
+      <SecureDrivePreviewModal
+        target={previewTarget}
+        onClose={() => setPreviewTarget(null)}
+      />
     </div>
   );
 };

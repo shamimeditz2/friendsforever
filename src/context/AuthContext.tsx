@@ -7,7 +7,15 @@ import {
   signOut,
 } from 'firebase/auth';
 import { doc, getDoc, onSnapshot } from 'firebase/firestore';
-import { auth, createGoogleSheetsProvider, db, googleProvider, testConnection } from '../lib/firebase';
+import {
+  auth,
+  createGoogleDriveProvider,
+  createGoogleSheetsProvider,
+  db,
+  driveSessionAuth,
+  googleProvider,
+  testConnection,
+} from '../lib/firebase';
 import {
   BOOTSTRAPPED_OWNER_EMAIL,
   PermissionKey,
@@ -36,14 +44,20 @@ interface AuthContextValue {
   getSheetsAccessToken: () => string | null;
   clearSheetsAccessToken: () => void;
   sheetsTokenReady: boolean;
+  connectGoogleDrive: (loginHint?: string | null) => Promise<{ accessToken: string; email: string } | null>;
+  getDriveAccessToken: () => string | null;
+  clearDriveAccessToken: () => void;
+  driveTokenReady: boolean;
+  driveAccountEmail: string | null;
   logout: () => Promise<void>;
   claimFirstSuperAdmin: (name: string) => Promise<void>;
   authError: string | null;
   clearAuthError: () => void;
 }
 
-// Strict in-memory token cache (never stored in localStorage/sessionStorage)
+// Strict in-memory token caches (never stored in localStorage/sessionStorage)
 let cachedSheetsAccessToken: string | null = null;
+let cachedDriveAccessToken: string | null = null;
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
@@ -56,6 +70,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [bootstrapLoading, setBootstrapLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
   const [sheetsTokenReady, setSheetsTokenReady] = useState(false);
+  const [driveTokenReady, setDriveTokenReady] = useState(false);
+  const [driveAccountEmail, setDriveAccountEmail] = useState<string | null>(null);
 
   useEffect(() => {
     testConnection().then((ok) => setConnectionOk(ok));
@@ -82,7 +98,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (!firebaseUser) {
         cachedSheetsAccessToken = null;
+        cachedDriveAccessToken = null;
         setSheetsTokenReady(false);
+        setDriveTokenReady(false);
+        setDriveAccountEmail(null);
         setUserProfile(null);
         setAuthReady(true);
         return;
@@ -135,6 +154,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (cred?.accessToken) {
         cachedSheetsAccessToken = cred.accessToken;
         setSheetsTokenReady(true);
+        if (!cachedDriveAccessToken) {
+          cachedDriveAccessToken = cred.accessToken;
+          setDriveTokenReady(true);
+          setDriveAccountEmail(result.user.email || null);
+        }
       }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Sign-in failed.';
@@ -154,6 +178,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       cachedSheetsAccessToken = cred.accessToken;
       setSheetsTokenReady(true);
+      if (!cachedDriveAccessToken) {
+        cachedDriveAccessToken = cred.accessToken;
+        setDriveTokenReady(true);
+        setDriveAccountEmail(result.user.email || null);
+      }
       return cred.accessToken;
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Google Sheets authorization failed.';
@@ -162,6 +191,32 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const connectGoogleDrive = useCallback(
+    async (loginHint?: string | null): Promise<{ accessToken: string; email: string } | null> => {
+      setAuthError(null);
+      try {
+        // Use isolated in-memory auth instance so picking an organizational Gmail account
+        // never replaces the logged-in Firebase Admin/Moderator user.
+        const provider = createGoogleDriveProvider(loginHint);
+        const result = await signInWithPopup(driveSessionAuth, provider);
+        const cred = GoogleAuthProvider.credentialFromResult(result);
+        if (!cred?.accessToken) {
+          throw new Error('Could not obtain Google Drive permission token. Please try again.');
+        }
+        const email = result.user?.email || 'Connected Drive Account';
+        cachedDriveAccessToken = cred.accessToken;
+        setDriveTokenReady(true);
+        setDriveAccountEmail(email);
+        return { accessToken: cred.accessToken, email };
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Google Drive connection failed.';
+        setAuthError(msg);
+        throw error;
+      }
+    },
+    []
+  );
+
   const getSheetsAccessToken = useCallback(() => cachedSheetsAccessToken, []);
 
   const clearSheetsAccessToken = useCallback(() => {
@@ -169,10 +224,25 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSheetsTokenReady(false);
   }, []);
 
+  const getDriveAccessToken = useCallback(() => cachedDriveAccessToken, []);
+
+  const clearDriveAccessToken = useCallback(() => {
+    cachedDriveAccessToken = null;
+    setDriveTokenReady(false);
+    setDriveAccountEmail(null);
+    signOut(driveSessionAuth).catch(() => undefined);
+  }, []);
+
   const logout = useCallback(async () => {
     cachedSheetsAccessToken = null;
+    cachedDriveAccessToken = null;
     setSheetsTokenReady(false);
-    await signOut(auth);
+    setDriveTokenReady(false);
+    setDriveAccountEmail(null);
+    await Promise.all([
+      signOut(auth),
+      signOut(driveSessionAuth).catch(() => undefined),
+    ]);
   }, []);
 
   const claimFirstSuperAdmin = useCallback(
@@ -259,6 +329,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         getSheetsAccessToken,
         clearSheetsAccessToken,
         sheetsTokenReady,
+        connectGoogleDrive,
+        getDriveAccessToken,
+        clearDriveAccessToken,
+        driveTokenReady,
+        driveAccountEmail,
         logout,
         claimFirstSuperAdmin,
         authError,

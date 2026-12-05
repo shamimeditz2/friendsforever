@@ -1,5 +1,5 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, inMemoryPersistence, setPersistence } from 'firebase/auth';
 import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
 import { getStorage } from 'firebase/storage';
 import firebaseAppletConfig from '../../firebase-applet-config.json';
@@ -15,22 +15,48 @@ const firebaseConfig = {
 
 const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 
-export const db = firebaseAppletConfig.firestoreDatabaseId
-  ? getFirestore(app, firebaseAppletConfig.firestoreDatabaseId)
-  : getFirestore(app);
+const configuredDbId =
+  (firebaseAppletConfig as { firestoreDatabaseId?: string }).firestoreDatabaseId ||
+  'ai-studio-1fa0e197-d87e-41a7-9f8e-44951f19b02b';
+export const db = getFirestore(app, configuredDbId);
 export const auth = getAuth(app);
 export const storage = getStorage(app);
 storage.maxUploadRetryTime = 3000;
 storage.maxOperationRetryTime = 3000;
+
+// Secondary in-memory Firebase Auth instance dedicated solely to connecting
+// an organizational Gmail account for Google Drive without replacing the admin's primary login.
+const DRIVE_APP_NAME = 'ffaDriveSession';
+const driveApp =
+  getApps().find((a) => a.name === DRIVE_APP_NAME) || initializeApp(firebaseConfig, DRIVE_APP_NAME);
+export const driveSessionAuth = getAuth(driveApp);
+setPersistence(driveSessionAuth, inMemoryPersistence).catch(() => undefined);
+
 export const GOOGLE_SHEETS_SCOPES = ['https://www.googleapis.com/auth/spreadsheets'] as const;
+export const GOOGLE_DRIVE_SCOPES = ['https://www.googleapis.com/auth/drive.file'] as const;
+export const GOOGLE_WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/drive.file',
+] as const;
 
 export const googleProvider = new GoogleAuthProvider();
-GOOGLE_SHEETS_SCOPES.forEach((scope) => googleProvider.addScope(scope));
+GOOGLE_WORKSPACE_SCOPES.forEach((scope) => googleProvider.addScope(scope));
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export function createGoogleSheetsProvider(loginHint?: string | null): GoogleAuthProvider {
   const provider = new GoogleAuthProvider();
-  GOOGLE_SHEETS_SCOPES.forEach((scope) => provider.addScope(scope));
+  GOOGLE_WORKSPACE_SCOPES.forEach((scope) => provider.addScope(scope));
+  provider.setCustomParameters(
+    loginHint
+      ? { prompt: 'consent select_account', login_hint: loginHint }
+      : { prompt: 'consent select_account' }
+  );
+  return provider;
+}
+
+export function createGoogleDriveProvider(loginHint?: string | null): GoogleAuthProvider {
+  const provider = new GoogleAuthProvider();
+  GOOGLE_DRIVE_SCOPES.forEach((scope) => provider.addScope(scope));
   provider.setCustomParameters(
     loginHint
       ? { prompt: 'consent select_account', login_hint: loginHint }

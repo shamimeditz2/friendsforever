@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Edit2, Plus, Search, Upload, UserCheck, UserX, X } from 'lucide-react';
+import { Edit2, Plus, Search, UserCheck, UserX, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { BLOOD_GROUPS, DEFAULT_PROFESSIONS, MemberPublic } from '../../types/ffa';
@@ -9,7 +9,8 @@ import {
   generateNextMemberId,
   updateMember,
 } from '../../lib/dbService';
-import { formatReadableError, uploadFileToStorage } from '../../lib/uploadService';
+import { formatReadableError } from '../../lib/uploadService';
+import { DriveMediaUploader } from '../../components/DriveMediaUploader';
 import { getDhakaNowParts } from '../../lib/formatters';
 
 export const MembersManager: React.FC = () => {
@@ -21,14 +22,12 @@ export const MembersManager: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<MemberPublic | null>(null);
   const [saving, setSaving] = useState(false);
-  const [photoProcessing, setPhotoProcessing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [memberId, setMemberId] = useState('');
   const [name, setName] = useState('');
   const [fatherName, setFatherName] = useState('');
   const [photoURL, setPhotoURL] = useState('');
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [schoolName, setSchoolName] = useState('Nazirgonj High School & Collage');
   const [professionChoice, setProfessionChoice] = useState('');
   const [customProfession, setCustomProfession] = useState('');
@@ -64,7 +63,6 @@ export const MembersManager: React.FC = () => {
     setName('');
     setFatherName('');
     setPhotoURL('');
-    setPhotoFile(null);
     setSchoolName('Nazirgonj High School & Collage');
     setProfessionChoice('');
     setCustomProfession('');
@@ -86,7 +84,6 @@ export const MembersManager: React.FC = () => {
     setName(m.name);
     setFatherName(m.fatherName || '');
     setPhotoURL(m.photoURL || '');
-    setPhotoFile(null);
     setSchoolName(m.schoolName);
     const isPreset = (DEFAULT_PROFESSIONS as readonly string[]).includes(m.profession);
     if (isPreset) {
@@ -134,10 +131,7 @@ export const MembersManager: React.FC = () => {
 
     setSaving(true);
     try {
-      let finalPhoto = photoURL.trim();
-      if (photoFile) {
-        finalPhoto = await uploadFileToStorage(photoFile, 'media/members', 'image');
-      }
+      const finalPhoto = photoURL.trim();
 
       const actor = {
         uid: user.uid,
@@ -476,70 +470,21 @@ export const MembersManager: React.FC = () => {
               </div>
 
               <div className="space-y-2">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
-                  <label className="flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-dashed border-[#075B43]/30 bg-[#F3F7F4]/60 hover:bg-[#F3F7F4] text-xs font-medium cursor-pointer">
-                    <Upload className="w-4 h-4 text-[#075B43]" />
-                    <span className="truncate">
-                      {photoProcessing
-                        ? 'Processing image...'
-                        : photoFile
-                          ? photoFile.name
-                          : 'Upload Profile Image (Max 250 KB)'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0] || null;
-                        e.target.value = '';
-                        if (!file) return;
-                        setError(null);
-                        setPhotoFile(file);
-                        setPhotoProcessing(true);
-                        try {
-                          const compressed = await uploadFileToStorage(file, 'media/members', 'image');
-                          setPhotoURL(compressed);
-                          setPhotoFile(null);
-                        } catch (err) {
-                          setPhotoFile(null);
-                          setError(formatReadableError(err, 'Could not process image.'));
-                        } finally {
-                          setPhotoProcessing(false);
-                        }
-                      }}
-                    />
-                  </label>
-                  <input
-                    type="text"
-                    value={photoURL.startsWith('data:') ? '' : photoURL}
-                    onChange={(e) => setPhotoURL(e.target.value)}
-                    placeholder={photoURL.startsWith('data:') ? 'Image ready (compressed)' : 'Or paste photo URL...'}
-                    className="w-full px-3 py-2.5 rounded-xl border border-[#075B43]/20 text-xs"
-                  />
-                </div>
-                {photoURL && (
-                  <div className="flex items-center gap-3 p-2.5 rounded-xl bg-[#F3F7F4] border border-[#075B43]/10">
-                    <img
-                      src={photoURL}
-                      alt="Member preview"
-                      className="w-11 h-11 rounded-full object-cover border border-[#075B43]/20"
-                    />
-                    <span className="text-xs text-[#075B43] font-medium flex-1">
-                      Photo ready to save
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPhotoURL('');
-                        setPhotoFile(null);
-                      }}
-                      className="text-xs text-red-700 hover:underline px-2 py-1"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
+                <DriveMediaUploader
+                  category="member_photo"
+                  value={photoURL}
+                  onChange={(url) => setPhotoURL(url)}
+                  relatedEntityType="member"
+                  relatedEntityId={memberId}
+                  allowLocalFallback
+                />
+                <input
+                  type="text"
+                  value={photoURL.startsWith('data:') ? '' : photoURL}
+                  onChange={(e) => setPhotoURL(e.target.value)}
+                  placeholder={photoURL.startsWith('data:') ? 'Optimized photo ready' : 'Or paste external photo URL...'}
+                  className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-xs"
+                />
               </div>
 
               <div className="flex flex-wrap gap-6 text-xs">
@@ -573,10 +518,10 @@ export const MembersManager: React.FC = () => {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving || photoProcessing}
+                  disabled={saving}
                   className="px-5 py-2 rounded-xl bg-[#075B43] text-white text-sm font-semibold hover:bg-[#15966B] disabled:opacity-50"
                 >
-                  {saving ? 'Saving...' : photoProcessing ? 'Processing Photo...' : 'Save Member'}
+                  {saving ? 'Saving...' : 'Save Member'}
                 </button>
               </div>
             </form>

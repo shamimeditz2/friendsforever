@@ -13,6 +13,8 @@ import {
   DEFAULT_EXPENSE_CATEGORIES,
   DEFAULT_PAYMENT_SETTINGS,
   Deposit,
+  DriveFileRecord,
+  DriveOrganizationConfig,
   Expense,
   ExpenseCategory,
   FinancialSnapshot,
@@ -42,6 +44,8 @@ interface DataContextValue {
   associationSettings: AssociationSettings;
   paymentSettings: PaymentSettings;
   backupSettings: BackupSettings;
+  driveFiles: DriveFileRecord[];
+  driveConfig: DriveOrganizationConfig | null;
   auditLogs: AuditLog[];
   staffUsers: UserAccount[];
   snapshot: FinancialSnapshot | null;
@@ -84,6 +88,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [backupSettings, setBackupSettings] = useState<BackupSettings>(
     DEFAULT_BACKUP_SETTINGS
   );
+  const [driveFiles, setDriveFiles] = useState<DriveFileRecord[]>([]);
+  const [driveConfig, setDriveConfig] = useState<DriveOrganizationConfig | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [staffUsers, setStaffUsers] = useState<UserAccount[]>([]);
   const [snapshot, setSnapshot] = useState<FinancialSnapshot | null>(null);
@@ -280,6 +286,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setAuditLogs([]);
       setStaffUsers([]);
       setBackupSettings(DEFAULT_BACKUP_SETTINGS);
+      setDriveFiles([]);
+      setDriveConfig(null);
       return;
     }
 
@@ -299,6 +307,29 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
         },
         (err) => handleFirestoreError(err, OperationType.GET, 'backupSettings/googleSheets')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        doc(db, 'driveConfig', 'organization'),
+        (snap) => {
+          setDriveConfig(snap.exists() ? (snap.data() as DriveOrganizationConfig) : null);
+        },
+        (err) => handleFirestoreError(err, OperationType.GET, 'driveConfig/organization')
+      )
+    );
+
+    unsubs.push(
+      onSnapshot(
+        collection(db, 'driveFiles'),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as DriveFileRecord)
+            .sort((a, b) => (b.uploadDate || '').localeCompare(a.uploadDate || ''));
+          setDriveFiles(list);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, 'driveFiles')
       )
     );
 
@@ -405,6 +436,8 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         associationSettings,
         paymentSettings,
         backupSettings,
+        driveFiles,
+        driveConfig,
         auditLogs,
         staffUsers,
         snapshot,
