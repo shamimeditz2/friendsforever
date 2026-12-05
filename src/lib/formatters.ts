@@ -177,4 +177,16 @@ export function sanitizeExternalUrl(val: string | undefined, maxLen = 300): stri
   }
 }
 
+export function maskPhoneHint(phone?: string): string {
+  const digits = (phone || '').replace(/[^\d+]/g, '');
+  if (digits.length < 6) return '';
+  if (digits.startsWith('+880') && digits.length >= 13) {
+    return `${digits.slice(0, 6)}••••${digits.slice(-4)}`;
+  }
+  if (digits.length >= 10) {
+    return `${digits.slice(0, 3)}••••${digits.slice(-4)}`;
+  }
+  return `${digits.slice(0, 2)}•••${digits.slice(-2)}`;
+}
+
 

@@ -45,6 +45,7 @@
         "publicVisibility": { "type": "boolean" },
         "contactPublic": { "type": "boolean" },
         "publicPhone": { "type": "string", "maxLength": 30 },
+        "phoneHint": { "type": "string", "maxLength": 30 },
         "publicEmail": { "type": "string", "maxLength": 180 },
         "status": { "type": "string", "enum": ["active", "inactive"] },
         "joinedAt": { "type": "string", "maxLength": 40 },

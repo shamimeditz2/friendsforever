@@ -47,6 +47,7 @@ import {
   fromPoisha,
   generateId,
   generatePaymentReference,
+  maskPhoneHint,
   sanitizeExternalUrl,
   sanitizeMediaRef,
   sanitizeText,
@@ -346,6 +347,10 @@ export async function createMember(
   if (cleanPhoto) {
     publicData.photoURL = cleanPhoto;
   }
+  const phoneHint = maskPhoneHint(input.phone);
+  if (phoneHint) {
+    publicData.phoneHint = phoneHint;
+  }
   if (input.contactPublic && input.phone.trim()) {
     publicData.publicPhone = sanitizeText(input.phone, 30);
   }
@@ -418,6 +423,7 @@ export async function updateMember(
   };
 
   updateFields.photoURL = sanitizeMediaRef(input.photoURL, 160000);
+  updateFields.phoneHint = maskPhoneHint(input.phone);
   if (input.contactPublic && input.phone.trim()) {
     updateFields.publicPhone = sanitizeText(input.phone, 30);
   } else {

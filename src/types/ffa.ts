@@ -115,6 +115,7 @@ export interface MemberPublic {
   publicVisibility: boolean;
   contactPublic: boolean;
   publicPhone?: string;
+  phoneHint?: string;
   publicEmail?: string;
   status: 'active' | 'inactive';
   joinedAt: string;

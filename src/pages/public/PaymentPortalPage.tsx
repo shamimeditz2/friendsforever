@@ -1,11 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
   Copy,
   Landmark,
+  Phone,
   Search,
   Upload,
+  User,
+  X,
   XCircle,
   AlertCircle,
 } from 'lucide-react';
@@ -26,6 +29,10 @@ export const PaymentPortalPage: React.FC = () => {
   const { year: curYear, month: curMonth, dateIso } = getDhakaNowParts();
 
   const [memberId, setMemberId] = useState('');
+  const [memberQuery, setMemberQuery] = useState('');
+  const [memberDropdownOpen, setMemberDropdownOpen] = useState(false);
+  const memberPickerRef = useRef<HTMLDivElement>(null);
+
   const [contributionType, setContributionType] = useState<ContributionType>('Monthly Contribution');
   const [month, setMonth] = useState<number>(curMonth);
   const [year, setYear] = useState<number>(curYear);
@@ -48,7 +55,46 @@ export const PaymentPortalPage: React.FC = () => {
   const [trackedResult, setTrackedResult] = useState<PaymentRequestTracker | null>(null);
   const [trackError, setTrackError] = useState<string | null>(null);
 
-  const activeMembers = members.filter((m) => m.status === 'active');
+  const activeMembers = useMemo(
+    () => members.filter((m) => m.status === 'active'),
+    [members]
+  );
+
+  const selectedMember = useMemo(
+    () => activeMembers.find((m) => m.memberId === memberId) || null,
+    [activeMembers, memberId]
+  );
+
+  const matchingMembers = useMemo(() => {
+    const q = memberQuery.trim().toLowerCase();
+    if (!q) return activeMembers.slice(0, 10);
+    const qDigits = q.replace(/[^\d]/g, '');
+    return activeMembers.filter((m) => {
+      const phoneDisplay = (m.publicPhone || m.phoneHint || '').toLowerCase();
+      const phoneDigits = phoneDisplay.replace(/[^\d]/g, '');
+      return (
+        m.name.toLowerCase().includes(q) ||
+        m.memberId.toLowerCase().includes(q) ||
+        (m.fatherName || '').toLowerCase().includes(q) ||
+        phoneDisplay.includes(q) ||
+        (qDigits.length >= 2 && phoneDigits.includes(qDigits))
+      );
+    });
+  }, [activeMembers, memberQuery]);
+
+  useEffect(() => {
+    const handleOutside = (ev: MouseEvent | TouchEvent) => {
+      if (memberPickerRef.current && !memberPickerRef.current.contains(ev.target as Node)) {
+        setMemberDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+    };
+  }, []);
 
   const handleCopy = (val: string) => {
     navigator.clipboard.writeText(val);
@@ -62,9 +108,9 @@ export const PaymentPortalPage: React.FC = () => {
     setScreenshotError(null);
     setSubmittedRef(null);
 
-    const selectedMember = activeMembers.find((m) => m.memberId === memberId);
     if (!selectedMember) {
-      setSubmitError('অনুগ্রহ করে সদস্যের নাম নির্বাচন করুন।');
+      setSubmitError('তালিকা থেকে আপনার নাম ও মোবাইল নম্বর দেখে সঠিক সদস্য নির্বাচন করুন।');
+      setMemberDropdownOpen(true);
       return;
     }
 
@@ -324,23 +370,122 @@ export const PaymentPortalPage: React.FC = () => {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
+              <div ref={memberPickerRef} className="relative">
                 <label className="block text-xs font-semibold text-[#172D25] mb-1.5">
-                  1. Member Name (সদস্য নির্বাচন করুন) *
+                  1. Search & Select Member (আপনার নাম বা মোবাইল লিখুন) *
                 </label>
-                <select
-                  required
-                  value={memberId}
-                  onChange={(e) => setMemberId(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#075B43]/20 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#075B43]"
-                >
-                  <option value="">-- সদস্য নির্বাচন করুন --</option>
-                  {activeMembers.map((m) => (
-                    <option key={m.memberId} value={m.memberId}>
-                      {m.memberId} · {m.name}
-                    </option>
-                  ))}
-                </select>
+
+                {selectedMember ? (
+                  <div className="flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl border-2 border-[#075B43] bg-[#F3F7F4]">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold text-[#172D25] truncate">
+                          {selectedMember.name}
+                        </span>
+                        <span className="text-[11px] font-mono-num font-bold text-[#075B43] shrink-0">
+                          {selectedMember.memberId}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[#172D25]/75">
+                        {(selectedMember.publicPhone || selectedMember.phoneHint) && (
+                          <span className="inline-flex items-center gap-1 font-mono-num font-semibold text-[#075B43]">
+                            <Phone className="w-3 h-3" />
+                            {selectedMember.publicPhone || selectedMember.phoneHint}
+                          </span>
+                        )}
+                        {selectedMember.fatherName && (
+                          <span className="inline-flex items-center gap-1 truncate">
+                            <User className="w-3 h-3" />
+                            {selectedMember.fatherName}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMemberId('');
+                        setMemberQuery('');
+                        setMemberDropdownOpen(true);
+                      }}
+                      title="Change Member"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-[#075B43]/20 text-[11px] font-semibold text-[#075B43] hover:bg-[#e5efe9] shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      Change
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-[#172D25]/45 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={memberQuery}
+                      onFocus={() => setMemberDropdownOpen(true)}
+                      onChange={(e) => {
+                        setMemberQuery(e.target.value);
+                        setMemberDropdownOpen(true);
+                      }}
+                      placeholder="নাম, আইডি বা মোবাইল নম্বর লিখুন..."
+                      autoComplete="off"
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#075B43]/20 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#075B43]"
+                    />
+                  </div>
+                )}
+
+                {memberDropdownOpen && !selectedMember && (
+                  <div className="absolute left-0 right-0 z-30 mt-1.5 bg-white rounded-xl border border-[#075B43]/20 shadow-xl max-h-64 overflow-y-auto divide-y divide-[#075B43]/10">
+                    {activeMembers.length === 0 ? (
+                      <div className="p-3.5 text-xs text-amber-700 text-center">
+                        এখনো কোনো সক্রিয় সদস্য যুক্ত হয়নি। অ্যাডমিন প্যানেল থেকে সদস্য যুক্ত করুন।
+                      </div>
+                    ) : matchingMembers.length === 0 ? (
+                      <div className="p-3.5 text-xs text-[#172D25]/65 text-center">
+                        কোনো সদস্য পাওয়া যায়নি — সঠিক নাম বা সদস্য আইডি লিখে আবার চেষ্টা করুন।
+                      </div>
+                    ) : (
+                      matchingMembers.map((m) => {
+                        const phoneDisplay = m.publicPhone || m.phoneHint || '';
+                        return (
+                          <button
+                            key={m.memberId}
+                            type="button"
+                            onClick={() => {
+                              setMemberId(m.memberId);
+                              setMemberQuery(m.name);
+                              setMemberDropdownOpen(false);
+                              setSubmitError(null);
+                            }}
+                            className="w-full text-left px-3.5 py-2.5 hover:bg-[#F3F7F4] transition-colors flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-2">
+                                <span className="text-sm font-semibold text-[#172D25] truncate">
+                                  {m.name}
+                                </span>
+                                <span className="text-[11px] font-mono-num font-bold text-[#075B43] shrink-0">
+                                  {m.memberId}
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[#172D25]/70 mt-0.5">
+                                <span className="inline-flex items-center gap-1 font-mono-num font-medium text-[#075B43]">
+                                  <Phone className="w-3 h-3" />
+                                  {phoneDisplay || 'নম্বর সংরক্ষিত নয়'}
+                                </span>
+                                {m.fatherName && (
+                                  <span className="truncate text-[#172D25]/60">
+                                    Father: {m.fatherName}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
+
                 {activeMembers.length === 0 && (
                   <p className="text-[11px] text-amber-700 mt-1">
                     এখনো কোনো পাবলিক সদস্য যুক্ত হয়নি। অ্যাডমিন প্যানেল থেকে সদস্য যুক্ত করুন।

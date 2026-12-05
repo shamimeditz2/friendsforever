@@ -129,7 +129,7 @@ service cloud.firestore {
 
     function isValidMemberPublic(data) {
       return data.keys().hasAll(['memberId', 'name', 'batch', 'schoolName', 'profession', 'publicVisibility', 'contactPublic', 'status', 'joinedAt', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['memberId', 'name', 'fatherName', 'photoURL', 'batch', 'schoolName', 'profession', 'bloodGroup', 'publicVisibility', 'contactPublic', 'publicPhone', 'publicEmail', 'status', 'joinedAt', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['memberId', 'name', 'fatherName', 'photoURL', 'batch', 'schoolName', 'profession', 'bloodGroup', 'publicVisibility', 'contactPublic', 'publicPhone', 'phoneHint', 'publicEmail', 'status', 'joinedAt', 'createdBy', 'createdAt', 'updatedAt'])
         && isValidId(data.memberId)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
         && (!('fatherName' in data) || (data.fatherName is string && data.fatherName.size() <= 120))
@@ -141,6 +141,7 @@ service cloud.firestore {
         && data.publicVisibility is bool
         && data.contactPublic is bool
         && (!('publicPhone' in data) || (data.publicPhone is string && data.publicPhone.size() <= 30))
+        && (!('phoneHint' in data) || (data.phoneHint is string && data.phoneHint.size() <= 30))
         && (!('publicEmail' in data) || (data.publicEmail is string && data.publicEmail.size() <= 180))
         && data.status in ['active', 'inactive']
         && data.joinedAt is string && data.joinedAt.size() >= 4 && data.joinedAt.size() <= 40
@@ -528,7 +529,7 @@ service cloud.firestore {
         && incoming().memberId == existing().memberId
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'fatherName', 'photoURL', 'schoolName', 'profession', 'bloodGroup', 'publicVisibility', 'contactPublic', 'publicPhone', 'publicEmail', 'status', 'joinedAt', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'fatherName', 'photoURL', 'schoolName', 'profession', 'bloodGroup', 'publicVisibility', 'contactPublic', 'publicPhone', 'phoneHint', 'publicEmail', 'status', 'joinedAt', 'updatedAt']);
       allow delete: if false;
 
       match /private/{docId} {
