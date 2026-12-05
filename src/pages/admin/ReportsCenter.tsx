@@ -1,6 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CloudUpload, Download, FileSpreadsheet, FileText, Printer } from 'lucide-react';
 import { useData } from '../../context/DataContext';
+import { MemberPrivateContact } from '../../types/ffa';
+import { fetchMembersPrivateContactsMap } from '../../lib/dbService';
 import {
   computeContributionMatrix,
   computeExpenseByCategory,
@@ -43,6 +45,24 @@ export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
 
   const [reportKind, setReportKind] = useState<ReportKind>('annual_statement');
   const [selectedYear, setSelectedYear] = useState(curYear);
+  const [privateContacts, setPrivateContacts] = useState<Record<string, MemberPrivateContact>>({});
+
+  const memberIdsKey = useMemo(() => members.map((m) => m.memberId).join(','), [members]);
+
+  useEffect(() => {
+    if (reportKind !== 'all_members' || members.length === 0) return;
+    let cancelled = false;
+    fetchMembersPrivateContactsMap(members.map((m) => m.memberId))
+      .then((map) => {
+        if (!cancelled) setPrivateContacts(map);
+      })
+      .catch(() => {
+        // Fallback silently to publicPhone / phoneHint
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reportKind, memberIdsKey, members]);
 
   const reportData: ReportExportOptions = useMemo(() => {
     switch (reportKind) {
@@ -51,13 +71,13 @@ export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
           title: 'All Members Directory Report',
           fileName: `FFA17_Members_${selectedYear}`,
           dateRange: 'Current Registry',
-          columns: ['Member ID', 'Name', 'Father Name', 'Batch', 'School', 'Profession', 'Blood Group', 'Joined', 'Status'],
+          columns: ['Member ID', 'Name', 'Father Name', 'Batch', 'Mobile Number', 'Profession', 'Blood Group', 'Joined', 'Status'],
           rows: members.map((m) => [
             m.memberId,
             m.name,
             m.fatherName || '—',
             m.batch,
-            m.schoolName,
+            privateContacts[m.memberId]?.phone || m.publicPhone || m.phoneHint || '—',
             m.profession,
             m.bloodGroup || '—',
             m.joinedAt,
@@ -226,7 +246,7 @@ export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
           ]),
         };
     }
-  }, [reportKind, selectedYear, members, deposits, expenses, paymentRequests, activities, auditLogs, summary]);
+  }, [reportKind, selectedYear, members, privateContacts, deposits, expenses, paymentRequests, activities, auditLogs, summary]);
 
   return (
     <div className="space-y-6">
