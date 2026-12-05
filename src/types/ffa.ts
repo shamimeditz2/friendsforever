@@ -80,13 +80,38 @@ export interface SystemBootstrap {
   initializedAt?: unknown;
 }
 
+export const DEFAULT_PROFESSIONS = [
+  'Student',
+  'Private Job',
+  'Gov Job',
+  'Business',
+  'Tuitions',
+  'Overseas Worker',
+  'Defence Job',
+  'Others',
+  'No Work',
+] as const;
+
+export const BLOOD_GROUPS = [
+  'A+',
+  'A-',
+  'B+',
+  'B-',
+  'AB+',
+  'AB-',
+  'O+',
+  'O-',
+] as const;
+
 export interface MemberPublic {
   memberId: string;
   name: string;
+  fatherName?: string;
   photoURL?: string;
   batch: number;
   schoolName: string;
   profession: string;
+  bloodGroup?: string;
   publicVisibility: boolean;
   contactPublic: boolean;
   publicPhone?: string;
@@ -280,6 +305,18 @@ export interface StaffNotification {
   type: 'payment_request' | 'expense' | 'system';
   relatedId?: string;
   readBy: string[];
+  createdAt?: unknown;
+}
+
+export interface PublicAlert {
+  alertId: string;
+  type: 'payment_submitted';
+  memberId: string;
+  memberName: string;
+  amount: number;
+  month: number;
+  year: number;
+  paymentMethod: Exclude<PaymentMethod, 'Cash'>;
   createdAt?: unknown;
 }
 

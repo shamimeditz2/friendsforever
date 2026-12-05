@@ -36,10 +36,12 @@
       "properties": {
         "memberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "fatherName": { "type": "string", "maxLength": 120 },
         "photoURL": { "type": "string", "maxLength": 160000 },
         "batch": { "type": "integer" },
         "schoolName": { "type": "string", "minLength": 2, "maxLength": 160 },
         "profession": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "bloodGroup": { "type": "string", "maxLength": 12 },
         "publicVisibility": { "type": "boolean" },
         "contactPublic": { "type": "boolean" },
         "publicPhone": { "type": "string", "maxLength": 30 },
@@ -404,6 +406,23 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["spreadsheetId", "spreadsheetUrl", "spreadsheetTitle", "autoSyncEnabled", "updatedBy", "updatedAt"]
+    },
+    "PublicAlert": {
+      "title": "PublicAlert",
+      "description": "PII-free real-time notification event emitted when a member submits a contribution.",
+      "type": "object",
+      "properties": {
+        "alertId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["payment_submitted"] },
+        "memberId": { "type": "string", "minLength": 3, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "amount": { "type": "number" },
+        "month": { "type": "integer" },
+        "year": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["bKash", "Nagad", "Rocket", "Bank Transfer"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["alertId", "type", "memberId", "memberName", "amount", "month", "year", "paymentMethod", "createdAt"]
     }
   },
   "firestore": {
@@ -486,6 +505,10 @@
     "/backupSettings/{docId}": {
       "schema": { "$ref": "#/entities/BackupSettings" },
       "description": "Google Sheets backup configuration and sync status."
+    },
+    "/publicAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/PublicAlert" },
+      "description": "PII-free live payment submission alerts for opted-in subscribers."
     }
   }
 }

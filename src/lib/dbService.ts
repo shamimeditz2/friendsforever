@@ -17,6 +17,7 @@ import {
   AssociationEvent,
   AssociationSettings,
   AuditLog,
+  BLOOD_GROUPS,
   BOOTSTRAPPED_OWNER_EMAIL,
   BackupSettings,
   ContributionType,
@@ -292,14 +293,21 @@ export async function fetchMemberPrivateContact(memberId: string): Promise<Membe
   }
 }
 
+function sanitizeBloodGroup(val?: string): string {
+  const clean = (val || '').trim().toUpperCase();
+  return (BLOOD_GROUPS as readonly string[]).includes(clean) ? clean : '';
+}
+
 export async function createMember(
   actor: ActorInfo,
   input: {
     memberId?: string;
     name: string;
+    fatherName?: string;
     photoURL?: string;
     schoolName: string;
     profession: string;
+    bloodGroup?: string;
     phone: string;
     email: string;
     address: string;
@@ -310,6 +318,8 @@ export async function createMember(
 ): Promise<string> {
   const memberId = input.memberId?.trim() || (await generateNextMemberId());
   const batch = writeBatch(db);
+  const cleanFatherName = sanitizeText(input.fatherName || '', 120);
+  const cleanBloodGroup = sanitizeBloodGroup(input.bloodGroup);
 
   const publicData: Record<string, unknown> = {
     memberId,
@@ -326,6 +336,12 @@ export async function createMember(
     updatedAt: serverTimestamp(),
   };
 
+  if (cleanFatherName) {
+    publicData.fatherName = cleanFatherName;
+  }
+  if (cleanBloodGroup) {
+    publicData.bloodGroup = cleanBloodGroup;
+  }
   const cleanPhoto = sanitizeMediaRef(input.photoURL, 160000);
   if (cleanPhoto) {
     publicData.photoURL = cleanPhoto;
@@ -349,7 +365,9 @@ export async function createMember(
   const audit = buildAuditEntry(actor, 'CREATE_MEMBER', 'members', memberId, null, {
     memberId,
     name: publicData.name,
+    fatherName: cleanFatherName,
     profession: publicData.profession,
+    bloodGroup: cleanBloodGroup,
     schoolName: publicData.schoolName,
   });
   batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
@@ -368,9 +386,11 @@ export async function updateMember(
   previous: MemberPublic,
   input: {
     name: string;
+    fatherName?: string;
     photoURL?: string;
     schoolName: string;
     profession: string;
+    bloodGroup?: string;
     phone: string;
     email: string;
     address: string;
@@ -381,11 +401,15 @@ export async function updateMember(
   }
 ): Promise<void> {
   const batch = writeBatch(db);
+  const cleanFatherName = sanitizeText(input.fatherName || '', 120);
+  const cleanBloodGroup = sanitizeBloodGroup(input.bloodGroup);
 
   const updateFields: Record<string, unknown> = {
     name: sanitizeText(input.name, 120),
+    fatherName: cleanFatherName,
     schoolName: sanitizeText(input.schoolName, 160),
     profession: sanitizeText(input.profession, 100),
+    bloodGroup: cleanBloodGroup,
     publicVisibility: Boolean(input.publicVisibility),
     contactPublic: Boolean(input.contactPublic),
     status: input.status,
@@ -419,8 +443,20 @@ export async function updateMember(
     input.status !== previous.status ? 'CHANGE_MEMBER_STATUS' : 'UPDATE_MEMBER',
     'members',
     memberId,
-    { name: previous.name, profession: previous.profession, status: previous.status },
-    { name: updateFields.name, profession: updateFields.profession, status: updateFields.status }
+    {
+      name: previous.name,
+      fatherName: previous.fatherName || '',
+      profession: previous.profession,
+      bloodGroup: previous.bloodGroup || '',
+      status: previous.status,
+    },
+    {
+      name: updateFields.name,
+      fatherName: cleanFatherName,
+      profession: updateFields.profession,
+      bloodGroup: cleanBloodGroup,
+      status: updateFields.status,
+    }
   );
   batch.set(doc(db, 'auditLogs', audit.id), audit.payload);
 
@@ -502,6 +538,19 @@ export async function submitPaymentRequest(input: {
     type: 'payment_request',
     relatedId: requestId,
     readBy: [],
+    createdAt: serverTimestamp(),
+  });
+
+  const alertId = generateId('ALT');
+  batch.set(doc(db, 'publicAlerts', alertId), {
+    alertId,
+    type: 'payment_submitted',
+    memberId: sanitizeText(input.memberId, 32),
+    memberName: sanitizeText(input.memberName, 120),
+    amount: fromPoisha(amountPoisha),
+    month: input.month,
+    year: input.year,
+    paymentMethod: input.paymentMethod,
     createdAt: serverTimestamp(),
   });
 

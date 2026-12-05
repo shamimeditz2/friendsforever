@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Edit2, Plus, Search, Upload, UserCheck, UserX, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
-import { MemberPublic } from '../../types/ffa';
+import { BLOOD_GROUPS, DEFAULT_PROFESSIONS, MemberPublic } from '../../types/ffa';
 import {
   createMember,
   fetchMemberPrivateContact,
@@ -26,10 +26,13 @@ export const MembersManager: React.FC = () => {
 
   const [memberId, setMemberId] = useState('');
   const [name, setName] = useState('');
+  const [fatherName, setFatherName] = useState('');
   const [photoURL, setPhotoURL] = useState('');
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [schoolName, setSchoolName] = useState('Nazirgonj High School & Collage');
-  const [profession, setProfession] = useState('');
+  const [professionChoice, setProfessionChoice] = useState('');
+  const [customProfession, setCustomProfession] = useState('');
+  const [bloodGroup, setBloodGroup] = useState('');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
@@ -46,8 +49,10 @@ export const MembersManager: React.FC = () => {
       (m) =>
         !q ||
         m.name.toLowerCase().includes(q) ||
+        (m.fatherName || '').toLowerCase().includes(q) ||
         m.memberId.toLowerCase().includes(q) ||
-        m.profession.toLowerCase().includes(q)
+        m.profession.toLowerCase().includes(q) ||
+        (m.bloodGroup || '').toLowerCase().includes(q)
     );
   }, [members, search]);
 
@@ -57,10 +62,13 @@ export const MembersManager: React.FC = () => {
     const nextId = await generateNextMemberId();
     setMemberId(nextId);
     setName('');
+    setFatherName('');
     setPhotoURL('');
     setPhotoFile(null);
     setSchoolName('Nazirgonj High School & Collage');
-    setProfession('');
+    setProfessionChoice('');
+    setCustomProfession('');
+    setBloodGroup('');
     setPhone('');
     setEmail('');
     setAddress('');
@@ -76,10 +84,22 @@ export const MembersManager: React.FC = () => {
     setError(null);
     setMemberId(m.memberId);
     setName(m.name);
+    setFatherName(m.fatherName || '');
     setPhotoURL(m.photoURL || '');
     setPhotoFile(null);
     setSchoolName(m.schoolName);
-    setProfession(m.profession);
+    const isPreset = (DEFAULT_PROFESSIONS as readonly string[]).includes(m.profession);
+    if (isPreset) {
+      setProfessionChoice(m.profession);
+      setCustomProfession('');
+    } else if (m.profession) {
+      setProfessionChoice('Others');
+      setCustomProfession(m.profession);
+    } else {
+      setProfessionChoice('');
+      setCustomProfession('');
+    }
+    setBloodGroup(m.bloodGroup || '');
     setJoinedAt(m.joinedAt);
     setPublicVisibility(m.publicVisibility);
     setContactPublic(m.contactPublic);
@@ -105,6 +125,13 @@ export const MembersManager: React.FC = () => {
     e.preventDefault();
     if (!user) return;
     setError(null);
+    const finalProfession =
+      professionChoice === 'Others' ? customProfession.trim() || 'Others' : professionChoice.trim();
+    if (!finalProfession) {
+      setError('Please select a profession.');
+      return;
+    }
+
     setSaving(true);
     try {
       let finalPhoto = photoURL.trim();
@@ -122,9 +149,11 @@ export const MembersManager: React.FC = () => {
       if (editing) {
         await updateMember(actor, editing.memberId, editing, {
           name,
+          fatherName,
           photoURL: finalPhoto,
           schoolName,
-          profession,
+          profession: finalProfession,
+          bloodGroup,
           phone,
           email,
           address,
@@ -137,9 +166,11 @@ export const MembersManager: React.FC = () => {
         await createMember(actor, {
           memberId,
           name,
+          fatherName,
           photoURL: finalPhoto,
           schoolName,
-          profession,
+          profession: finalProfession,
+          bloodGroup,
           phone,
           email,
           address,
@@ -167,9 +198,11 @@ export const MembersManager: React.FC = () => {
     const priv = await fetchMemberPrivateContact(m.memberId);
     await updateMember(actor, m.memberId, m, {
       name: m.name,
+      fatherName: m.fatherName || '',
       photoURL: m.photoURL,
       schoolName: m.schoolName,
       profession: m.profession,
+      bloodGroup: m.bloodGroup || '',
       phone: priv?.phone || '',
       email: priv?.email || '',
       address: priv?.address || '',
@@ -209,7 +242,7 @@ export const MembersManager: React.FC = () => {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by ID, name, or profession..."
+            placeholder="Search by ID, name, father's name, profession, or blood group..."
             className="w-full pl-10 pr-4 py-2 rounded-xl border border-[#075B43]/20 text-sm"
           />
         </div>
@@ -221,8 +254,9 @@ export const MembersManager: React.FC = () => {
             <thead className="bg-[#F3F7F4] text-xs text-[#172D25]/70">
               <tr>
                 <th className="text-left px-5 py-3">Member ID</th>
-                <th className="text-left px-4 py-3">Name & School</th>
+                <th className="text-left px-4 py-3">Name, Father & School</th>
                 <th className="text-left px-4 py-3">Profession</th>
+                <th className="text-left px-4 py-3">Blood Group</th>
                 <th className="text-left px-4 py-3">Public Profile</th>
                 <th className="text-left px-4 py-3">Status</th>
                 <th className="text-right px-5 py-3">Actions</th>
@@ -231,7 +265,7 @@ export const MembersManager: React.FC = () => {
             <tbody className="divide-y divide-[#075B43]/10">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-5 py-10 text-center text-[#172D25]/60">
+                  <td colSpan={7} className="px-5 py-10 text-center text-[#172D25]/60">
                     No members found. Click "Add Member" to register SSC Batch 2017 classmates.
                   </td>
                 </tr>
@@ -243,9 +277,21 @@ export const MembersManager: React.FC = () => {
                     </td>
                     <td className="px-4 py-3.5">
                       <p className="font-semibold text-[#172D25]">{m.name}</p>
-                      <p className="text-xs text-[#172D25]/60">{m.schoolName}</p>
+                      {m.fatherName && (
+                        <p className="text-xs text-[#172D25]/70">Father: {m.fatherName}</p>
+                      )}
+                      <p className="text-xs text-[#172D25]/55">{m.schoolName}</p>
                     </td>
                     <td className="px-4 py-3.5 text-xs">{m.profession}</td>
+                    <td className="px-4 py-3.5 text-xs font-bold">
+                      {m.bloodGroup ? (
+                        <span className="inline-block px-2 py-0.5 rounded-md bg-red-50 text-red-700 border border-red-200">
+                          {m.bloodGroup}
+                        </span>
+                      ) : (
+                        <span className="text-[#172D25]/40">—</span>
+                      )}
+                    </td>
                     <td className="px-4 py-3.5 text-xs">
                       {m.publicVisibility ? 'Visible' : 'Hidden'} ·{' '}
                       {m.contactPublic ? 'Contact Public' : 'PII Private'}
@@ -328,6 +374,31 @@ export const MembersManager: React.FC = () => {
                   />
                 </div>
                 <div>
+                  <label className="block text-xs font-semibold mb-1">Father&apos;s Name (পিতার নাম)</label>
+                  <input
+                    type="text"
+                    value={fatherName}
+                    onChange={(e) => setFatherName(e.target.value)}
+                    placeholder="e.g. Md. Abdul Karim"
+                    className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold mb-1">Blood Group (রক্তের গ্রুপ)</label>
+                  <select
+                    value={bloodGroup}
+                    onChange={(e) => setBloodGroup(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm bg-white"
+                  >
+                    <option value="">-- Select Blood Group --</option>
+                    {BLOOD_GROUPS.map((bg) => (
+                      <option key={bg} value={bg}>
+                        {bg}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
                   <label className="block text-xs font-semibold mb-1">School Name (SSC 2017) *</label>
                   <input
                     type="text"
@@ -339,13 +410,28 @@ export const MembersManager: React.FC = () => {
                 </div>
                 <div>
                   <label className="block text-xs font-semibold mb-1">Profession *</label>
-                  <input
-                    type="text"
+                  <select
                     required
-                    value={profession}
-                    onChange={(e) => setProfession(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm"
-                  />
+                    value={professionChoice}
+                    onChange={(e) => setProfessionChoice(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm bg-white"
+                  >
+                    <option value="">-- Select Profession --</option>
+                    {DEFAULT_PROFESSIONS.map((prof) => (
+                      <option key={prof} value={prof}>
+                        {prof}
+                      </option>
+                    ))}
+                  </select>
+                  {professionChoice === 'Others' && (
+                    <input
+                      type="text"
+                      value={customProfession}
+                      onChange={(e) => setCustomProfession(e.target.value)}
+                      placeholder="Specify profession (optional, leave blank for Others)"
+                      className="w-full mt-2 px-3 py-2 rounded-xl border border-[#075B43]/20 text-sm"
+                    />
+                  )}
                 </div>
               </div>
 

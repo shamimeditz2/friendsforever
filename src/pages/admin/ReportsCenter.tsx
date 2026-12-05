@@ -51,17 +51,19 @@ export const ReportsCenter: React.FC<{ onOpenGoogleSheets?: () => void }> = ({
           title: 'All Members Directory Report',
           fileName: `FFA17_Members_${selectedYear}`,
           dateRange: 'Current Registry',
-          columns: ['Member ID', 'Name', 'Batch', 'School', 'Profession', 'Joined', 'Status'],
+          columns: ['Member ID', 'Name', 'Father Name', 'Batch', 'School', 'Profession', 'Blood Group', 'Joined', 'Status'],
           rows: members.map((m) => [
             m.memberId,
             m.name,
+            m.fatherName || '—',
             m.batch,
             m.schoolName,
             m.profession,
+            m.bloodGroup || '—',
             m.joinedAt,
             m.status.toUpperCase(),
           ]),
-          totalsRow: ['TOTAL', `${members.length} Members`, '', '', '', '', ''],
+          totalsRow: ['TOTAL', `${members.length} Members`, '', '', '', '', '', '', ''],
         };
 
       case 'monthly_contributions': {

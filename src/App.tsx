@@ -1,11 +1,13 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { DataProvider } from './context/DataContext';
 import { GoogleSheetsProvider } from './context/GoogleSheetsContext';
+import { AlertProvider } from './context/AlertContext';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PublicHeader, PublicRoute } from './components/PublicHeader';
 import { PublicFooter } from './components/PublicFooter';
 import { WhatsAppFloatingButton } from './components/WhatsAppFloatingButton';
+import { MonthlyReminderBanner } from './components/MonthlyReminderBanner';
 import { HomePage } from './pages/public/HomePage';
 import { AboutPage } from './pages/public/AboutPage';
 import { MembersPage } from './pages/public/MembersPage';
@@ -22,7 +24,27 @@ import { AdminDashboardLayout } from './pages/admin/AdminDashboardLayout';
 const AppRouter: React.FC = () => {
   const { authReady, isStaff } = useAuth();
   const [mode, setMode] = useState<'public' | 'portal'>('public');
-  const [publicRoute, setPublicRoute] = useState<PublicRoute>('home');
+  const [publicRoute, setPublicRoute] = useState<PublicRoute>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('page');
+      if (p === 'payment') return 'payment';
+    } catch {
+      // ignore
+    }
+    return 'home';
+  });
+
+  useEffect(() => {
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('page')) {
+        url.searchParams.delete('page');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
 
   if (mode === 'portal') {
     if (!authReady) {
@@ -70,6 +92,7 @@ const AppRouter: React.FC = () => {
         onNavigate={setPublicRoute}
         onOpenPortal={() => setMode('portal')}
       />
+      <MonthlyReminderBanner onDonateClick={() => setPublicRoute('payment')} />
       <main className="flex-1">{renderPublicPage()}</main>
       <PublicFooter onNavigate={setPublicRoute} onOpenPortal={() => setMode('portal')} />
       <WhatsAppFloatingButton />
@@ -83,7 +106,9 @@ export default function App() {
       <AuthProvider>
         <DataProvider>
           <GoogleSheetsProvider>
-            <AppRouter />
+            <AlertProvider>
+              <AppRouter />
+            </AlertProvider>
           </GoogleSheetsProvider>
         </DataProvider>
       </AuthProvider>

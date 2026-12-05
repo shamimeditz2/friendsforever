@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, Menu, X, ShieldCheck } from 'lucide-react';
 import { FFALogo } from './FFALogo';
+import { NotificationBellControl } from './NotificationBellControl';
 import { useAuth } from '../context/AuthContext';
 import { useData } from '../context/DataContext';
 
@@ -143,8 +144,9 @@ export const PublicHeader: React.FC<PublicHeaderProps> = ({
           </div>
         </nav>
 
-        {/* Zone 3: 1 Primary Action + Mobile Hamburger */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Alert Bell + 1 Primary Action + Mobile Hamburger */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <NotificationBellControl onGoToPayment={() => handleNav('payment')} />
           <button
             onClick={() => handleNav('payment')}
             className="hidden sm:inline-flex items-center justify-center px-5 py-2.5 rounded-xl bg-[#075B43] text-white text-sm font-semibold hover:bg-[#15966B] transition-colors whitespace-nowrap shrink-0 shadow-sm"

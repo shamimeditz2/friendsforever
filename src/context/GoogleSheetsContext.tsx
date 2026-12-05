@@ -83,7 +83,10 @@ export const GoogleSheetsProvider: React.FC<{ children: React.ReactNode }> = ({ 
       .sort()
       .join('|');
     const memSig = members
-      .map((m) => `${m.memberId}:${m.name}:${m.status}:${m.profession}:${m.schoolName}`)
+      .map(
+        (m) =>
+          `${m.memberId}:${m.name}:${m.fatherName || ''}:${m.status}:${m.profession}:${m.bloodGroup || ''}:${m.schoolName}`
+      )
       .sort()
       .join('|');
     return `${summary.totalApprovedDepositsPoisha}_${summary.totalApprovedExpensesPoisha}::${depSig}::${reqSig}::${expSig}::${memSig}`;

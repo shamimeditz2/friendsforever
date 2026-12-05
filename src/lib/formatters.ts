@@ -111,7 +111,7 @@ export function formatDhakaDateTime(val: unknown): string {
   }).format(d);
 }
 
-export function getDhakaNowParts(): { year: number; month: number; dateIso: string } {
+export function getDhakaNowParts(): { year: number; month: number; day: number; dateIso: string } {
   const now = new Date();
   const fmt = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Dhaka',
@@ -119,8 +119,8 @@ export function getDhakaNowParts(): { year: number; month: number; dateIso: stri
     month: '2-digit',
     day: '2-digit',
   }).format(now);
-  const [y, m] = fmt.split('-').map(Number);
-  return { year: y, month: m, dateIso: fmt };
+  const [y, m, d] = fmt.split('-').map(Number);
+  return { year: y, month: m, day: d, dateIso: fmt };
 }
 
 export function generateId(prefix: string): string {

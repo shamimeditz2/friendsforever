@@ -341,9 +341,11 @@ export async function syncBackupToGoogleSheet(
     [
       'Member ID',
       'Name',
+      'Father Name',
       'Batch',
       'School / College',
       'Profession',
+      'Blood Group',
       'Phone',
       'Email',
       'Address',
@@ -358,9 +360,11 @@ export async function syncBackupToGoogleSheet(
       return [
         m.memberId,
         m.name,
+        m.fatherName || '',
         m.batch,
         m.schoolName,
         m.profession,
+        m.bloodGroup || '',
         priv?.phone || m.publicPhone || '',
         priv?.email || m.publicEmail || '',
         priv?.address || '',

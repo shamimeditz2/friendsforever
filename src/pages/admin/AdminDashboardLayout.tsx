@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
+import { useAlerts } from '../../context/AlertContext';
 import { FFALogo } from '../../components/FFALogo';
 import { AdminTab, DashboardOverview } from './DashboardOverview';
 import { MembersManager } from './MembersManager';
@@ -51,6 +52,7 @@ interface AdminDashboardLayoutProps {
 export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBackToSite }) => {
   const { user, userProfile, role, isSuperAdmin, isAdmin, hasPermission, logout } = useAuth();
   const { notifications, unreadNotificationCount, pendingPaymentCount } = useData();
+  const { isActive: deviceAlertsOn, enableAlerts, disableAlerts } = useAlerts();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(false);
@@ -331,6 +333,22 @@ export const AdminDashboardLayout: React.FC<AdminDashboardLayoutProps> = ({ onBa
                       <span className="text-xs text-[#075B43] font-semibold">
                         {pendingPaymentCount} pending payments
                       </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F3F7F4] border border-[#075B43]/15 text-[11px]">
+                      <span className="font-semibold text-[#172D25]">
+                        Phone Push Alerts: {deviceAlertsOn ? 'ON' : 'OFF'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => (deviceAlertsOn ? disableAlerts() : enableAlerts())}
+                        className={`px-2.5 py-1 rounded-lg font-bold ${
+                          deviceAlertsOn
+                            ? 'bg-white border border-red-200 text-red-700'
+                            : 'bg-[#075B43] text-white'
+                        }`}
+                      >
+                        {deviceAlertsOn ? 'Turn Off' : 'Enable'}
+                      </button>
                     </div>
                     {sortedNotifications.length === 0 ? (
                       <p className="text-xs text-[#172D25]/60 py-4 text-center">No recent alerts.</p>

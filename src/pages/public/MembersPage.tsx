@@ -1,22 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Users, X, Phone, Mail, School, Briefcase, Calendar } from 'lucide-react';
+import { Search, Users, X, Phone, Mail, School, Briefcase, Calendar, Droplets, User } from 'lucide-react';
 import { useData } from '../../context/DataContext';
-import { MemberPublic } from '../../types/ffa';
+import { BLOOD_GROUPS, DEFAULT_PROFESSIONS, MemberPublic } from '../../types/ffa';
 import { formatBDT, MONTHS_SHORT_EN } from '../../lib/formatters';
 
 export const MembersPage: React.FC = () => {
   const { members, deposits, associationSettings } = useData();
   const [search, setSearch] = useState('');
   const [professionFilter, setProfessionFilter] = useState('all');
+  const [bloodGroupFilter, setBloodGroupFilter] = useState('all');
   const [sortBy, setSortBy] = useState<'id' | 'name'>('id');
   const [selectedMember, setSelectedMember] = useState<MemberPublic | null>(null);
 
   const professions = useMemo(() => {
-    const set = new Set<string>();
+    const set = new Set<string>(DEFAULT_PROFESSIONS);
     members.forEach((m) => {
       if (m.profession) set.add(m.profession);
     });
-    return Array.from(set).sort();
+    return Array.from(set);
   }, [members]);
 
   const memberTotals = useMemo(() => {
@@ -33,18 +34,21 @@ export const MembersPage: React.FC = () => {
     return members
       .filter((m) => {
         if (professionFilter !== 'all' && m.profession !== professionFilter) return false;
+        if (bloodGroupFilter !== 'all' && (m.bloodGroup || '') !== bloodGroupFilter) return false;
         if (!q) return true;
         return (
           m.name.toLowerCase().includes(q) ||
+          (m.fatherName || '').toLowerCase().includes(q) ||
           m.memberId.toLowerCase().includes(q) ||
           m.schoolName.toLowerCase().includes(q) ||
-          m.profession.toLowerCase().includes(q)
+          m.profession.toLowerCase().includes(q) ||
+          (m.bloodGroup || '').toLowerCase().includes(q)
         );
       })
       .sort((a, b) =>
         sortBy === 'name' ? a.name.localeCompare(b.name) : a.memberId.localeCompare(b.memberId)
       );
-  }, [members, search, professionFilter, sortBy]);
+  }, [members, search, professionFilter, bloodGroupFilter, sortBy]);
 
   const selectedMemberDeposits = useMemo(() => {
     if (!selectedMember) return [];
@@ -88,13 +92,13 @@ export const MembersPage: React.FC = () => {
 
       {/* Filters */}
       <div className="bg-white rounded-2xl border border-[#075B43]/12 p-4 grid grid-cols-1 md:grid-cols-12 gap-4">
-        <div className="md:col-span-6 relative">
+        <div className="md:col-span-5 relative">
           <Search className="w-4 h-4 text-[#172D25]/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="নাম, সদস্য আইডি (FFA-001), স্কুল বা পেশা দিয়ে খুঁজুন..."
+            placeholder="নাম, পিতার নাম, আইডি, পেশা বা রক্তের গ্রুপ..."
             className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-[#075B43]/20 text-sm focus:outline-none focus:ring-2 focus:ring-[#075B43]"
           />
         </div>
@@ -112,14 +116,28 @@ export const MembersPage: React.FC = () => {
             ))}
           </select>
         </div>
-        <div className="md:col-span-3">
+        <div className="md:col-span-2">
+          <select
+            value={bloodGroupFilter}
+            onChange={(e) => setBloodGroupFilter(e.target.value)}
+            className="w-full px-3.5 py-2.5 rounded-xl border border-[#075B43]/20 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#075B43]"
+          >
+            <option value="all">All Blood Groups</option>
+            {BLOOD_GROUPS.map((bg) => (
+              <option key={bg} value={bg}>
+                {bg}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="md:col-span-2">
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as 'id' | 'name')}
             className="w-full px-3.5 py-2.5 rounded-xl border border-[#075B43]/20 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#075B43]"
           >
-            <option value="id">Sort by Member ID (FFA-001)</option>
-            <option value="name">Sort by Name (A–Z)</option>
+            <option value="id">Sort: ID (FFA-001)</option>
+            <option value="name">Sort: Name (A–Z)</option>
           </select>
         </div>
       </div>
@@ -157,10 +175,18 @@ export const MembersPage: React.FC = () => {
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 text-xs text-[#172D25]/60">
-                      <span className="font-mono-num font-semibold text-[#075B43]">{member.memberId}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>SSC {member.batch}</span>
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#172D25]/60">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-num font-semibold text-[#075B43]">{member.memberId}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>SSC {member.batch}</span>
+                      </div>
+                      {member.bloodGroup && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-50 text-red-700 font-bold text-[11px] border border-red-200 shrink-0">
+                          <Droplets className="w-3 h-3" />
+                          {member.bloodGroup}
+                        </span>
+                      )}
                     </div>
                     <h2 className="font-display text-lg font-bold text-[#172D25] truncate mt-0.5">
                       {member.name}
@@ -170,6 +196,12 @@ export const MembersPage: React.FC = () => {
                 </div>
 
                 <div className="space-y-1.5 text-xs text-[#172D25]/70">
+                  {member.fatherName && (
+                    <div className="flex items-center gap-2 truncate">
+                      <User className="w-3.5 h-3.5 text-[#075B43]/70 shrink-0" />
+                      <span className="truncate">Father: {member.fatherName}</span>
+                    </div>
+                  )}
                   <div className="flex items-center gap-2 truncate">
                     <School className="w-3.5 h-3.5 text-[#075B43]/70 shrink-0" />
                     <span className="truncate">{member.schoolName}</span>
@@ -230,13 +262,27 @@ export const MembersPage: React.FC = () => {
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-[#F3F7F4] p-4 rounded-xl text-sm">
               <div className="flex items-center gap-2.5">
-                <School className="w-4 h-4 text-[#075B43]" />
+                <School className="w-4 h-4 text-[#075B43] shrink-0" />
                 <span>{selectedMember.schoolName}</span>
               </div>
               <div className="flex items-center gap-2.5">
-                <Briefcase className="w-4 h-4 text-[#075B43]" />
+                <Briefcase className="w-4 h-4 text-[#075B43] shrink-0" />
                 <span>{selectedMember.profession}</span>
               </div>
+              {selectedMember.fatherName && (
+                <div className="flex items-center gap-2.5">
+                  <User className="w-4 h-4 text-[#075B43] shrink-0" />
+                  <span>Father: {selectedMember.fatherName}</span>
+                </div>
+              )}
+              {selectedMember.bloodGroup && (
+                <div className="flex items-center gap-2.5">
+                  <Droplets className="w-4 h-4 text-red-600 shrink-0" />
+                  <span className="font-semibold text-red-700">
+                    Blood Group: {selectedMember.bloodGroup}
+                  </span>
+                </div>
+              )}
               {selectedMember.contactPublic && selectedMember.publicPhone && (
                 <div className="flex items-center gap-2.5">
                   <Phone className="w-4 h-4 text-[#075B43]" />

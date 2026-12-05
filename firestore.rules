@@ -129,13 +129,15 @@ service cloud.firestore {
 
     function isValidMemberPublic(data) {
       return data.keys().hasAll(['memberId', 'name', 'batch', 'schoolName', 'profession', 'publicVisibility', 'contactPublic', 'status', 'joinedAt', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['memberId', 'name', 'photoURL', 'batch', 'schoolName', 'profession', 'publicVisibility', 'contactPublic', 'publicPhone', 'publicEmail', 'status', 'joinedAt', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['memberId', 'name', 'fatherName', 'photoURL', 'batch', 'schoolName', 'profession', 'bloodGroup', 'publicVisibility', 'contactPublic', 'publicPhone', 'publicEmail', 'status', 'joinedAt', 'createdBy', 'createdAt', 'updatedAt'])
         && isValidId(data.memberId)
         && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && (!('fatherName' in data) || (data.fatherName is string && data.fatherName.size() <= 120))
         && (!('photoURL' in data) || isValidMediaRef(data.photoURL, 160000))
         && data.batch is int && data.batch == 2017
         && data.schoolName is string && data.schoolName.size() >= 2 && data.schoolName.size() <= 160
         && data.profession is string && data.profession.size() >= 2 && data.profession.size() <= 100
+        && (!('bloodGroup' in data) || (data.bloodGroup is string && data.bloodGroup.size() <= 12 && data.bloodGroup in ['', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']))
         && data.publicVisibility is bool
         && data.contactPublic is bool
         && (!('publicPhone' in data) || (data.publicPhone is string && data.publicPhone.size() <= 30))
@@ -450,6 +452,20 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isValidPublicAlert(data) {
+      return data.keys().hasAll(['alertId', 'type', 'memberId', 'memberName', 'amount', 'month', 'year', 'paymentMethod', 'createdAt'])
+        && data.keys().hasOnly(['alertId', 'type', 'memberId', 'memberName', 'amount', 'month', 'year', 'paymentMethod', 'createdAt'])
+        && isValidId(data.alertId)
+        && data.type == 'payment_submitted'
+        && isValidId(data.memberId)
+        && data.memberName is string && data.memberName.size() >= 2 && data.memberName.size() <= 120
+        && data.amount is number && data.amount > 0 && data.amount <= 10000000
+        && data.month is int && data.month >= 1 && data.month <= 12
+        && data.year is int && data.year >= 2017 && data.year <= 2100
+        && data.paymentMethod in ['bKash', 'Nagad', 'Rocket', 'Bank Transfer']
+        && data.createdAt is timestamp;
+    }
+
     // =========================================================
     // COLLECTION MATCH RULES
     // =========================================================
@@ -512,7 +528,7 @@ service cloud.firestore {
         && incoming().memberId == existing().memberId
         && incoming().createdBy == existing().createdBy
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'photoURL', 'schoolName', 'profession', 'publicVisibility', 'contactPublic', 'publicPhone', 'publicEmail', 'status', 'joinedAt', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'fatherName', 'photoURL', 'schoolName', 'profession', 'bloodGroup', 'publicVisibility', 'contactPublic', 'publicPhone', 'publicEmail', 'status', 'joinedAt', 'updatedAt']);
       allow delete: if false;
 
       match /private/{docId} {
@@ -853,6 +869,18 @@ service cloud.firestore {
           )
         );
       allow delete: if false;
+    }
+
+    match /publicAlerts/{alertId} {
+      allow get: if isValidId(alertId);
+      allow list: if resource.data.type == 'payment_submitted';
+      allow create: if isValidId(alertId)
+        && isValidPublicAlert(incoming())
+        && incoming().alertId == alertId
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/members/$(incoming().memberId));
+      allow update: if false;
+      allow delete: if isValidId(alertId) && isAdmin();
     }
   }
 }
