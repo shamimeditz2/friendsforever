@@ -178,15 +178,26 @@ export function sanitizeExternalUrl(val: string | undefined, maxLen = 300): stri
 }
 
 export function maskPhoneHint(phone?: string): string {
-  const digits = (phone || '').replace(/[^\d+]/g, '');
-  if (digits.length < 6) return '';
-  if (digits.startsWith('+880') && digits.length >= 13) {
-    return `${digits.slice(0, 6)}••••${digits.slice(-4)}`;
+  const ascii = (phone || '').replace(/[০-৯]/g, (ch) =>
+    String(ch.charCodeAt(0) - 0x09e6)
+  );
+  const raw = ascii.replace(/[^\d+]/g, '');
+  if (raw.length < 6) return '';
+
+  let normalized = raw;
+  if (raw.startsWith('+8801') && raw.length >= 14) {
+    normalized = `0${raw.slice(4)}`;
+  } else if (raw.startsWith('8801') && raw.length >= 13) {
+    normalized = `0${raw.slice(3)}`;
   }
-  if (digits.length >= 10) {
-    return `${digits.slice(0, 3)}••••${digits.slice(-4)}`;
+
+  if (normalized.startsWith('+') && normalized.length >= 11) {
+    return `${normalized.slice(0, 6)}••••${normalized.slice(-4)}`;
   }
-  return `${digits.slice(0, 2)}•••${digits.slice(-2)}`;
+  if (normalized.length >= 10) {
+    return `${normalized.slice(0, 3)}••••${normalized.slice(-4)}`;
+  }
+  return `${normalized.slice(0, 2)}••••${normalized.slice(-2)}`;
 }
 
 

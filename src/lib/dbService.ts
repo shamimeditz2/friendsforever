@@ -473,6 +473,67 @@ export async function updateMember(
   }
 }
 
+export async function syncMissingMemberPhoneHints(members: MemberPublic[]): Promise<number> {
+  const candidates = members.filter(
+    (m) => !m.phoneHint || m.phoneHint.startsWith('+8801')
+  );
+  if (candidates.length === 0) return 0;
+
+  const updates: { memberId: string; phoneHint: string }[] = [];
+
+  for (const m of candidates) {
+    try {
+      let rawPhone = m.publicPhone || '';
+      if (!rawPhone) {
+        const snap = await getDoc(doc(db, 'members', m.memberId, 'private', 'contact'));
+        if (snap.exists()) {
+          const data = snap.data() as Partial<MemberPrivateContact>;
+          rawPhone = data.phone || '';
+        }
+      }
+      const hint = maskPhoneHint(rawPhone);
+      if (hint && hint !== m.phoneHint) {
+        updates.push({ memberId: m.memberId, phoneHint: hint });
+      }
+    } catch {
+      // Skip members without readable private contact or invalid records
+    }
+  }
+
+  if (updates.length === 0) return 0;
+
+  let updatedCount = 0;
+  for (let i = 0; i < updates.length; i += 400) {
+    const slice = updates.slice(i, i + 400);
+    const batch = writeBatch(db);
+    for (const item of slice) {
+      batch.update(doc(db, 'members', item.memberId), {
+        phoneHint: item.phoneHint,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    try {
+      await batch.commit();
+      updatedCount += slice.length;
+    } catch {
+      // Fall back to individual updates if a legacy doc fails batch rules
+      for (const item of slice) {
+        try {
+          await updateDoc(doc(db, 'members', item.memberId), {
+            phoneHint: item.phoneHint,
+            updatedAt: serverTimestamp(),
+          });
+          updatedCount += 1;
+        } catch {
+          // ignore legacy doc mismatch
+        }
+      }
+    }
+  }
+
+  return updatedCount;
+}
+
 // =========================================================
 // 3. MANUAL PAYMENT PORTAL & ATOMIC APPROVAL WORKFLOW
 // =========================================================

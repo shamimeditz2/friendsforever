@@ -68,16 +68,20 @@ export const PaymentPortalPage: React.FC = () => {
   const matchingMembers = useMemo(() => {
     const q = memberQuery.trim().toLowerCase();
     if (!q) return activeMembers.slice(0, 10);
-    const qDigits = q.replace(/[^\d]/g, '');
+    const qAsciiDigits = q
+      .replace(/[০-৯]/g, (ch) => String(ch.charCodeAt(0) - 0x09e6))
+      .replace(/[^\d]/g, '');
     return activeMembers.filter((m) => {
-      const phoneDisplay = (m.publicPhone || m.phoneHint || '').toLowerCase();
+      const phoneDisplay = (
+        m.contactPublic ? m.publicPhone || m.phoneHint || '' : m.phoneHint || m.publicPhone || ''
+      ).toLowerCase();
       const phoneDigits = phoneDisplay.replace(/[^\d]/g, '');
       return (
         m.name.toLowerCase().includes(q) ||
         m.memberId.toLowerCase().includes(q) ||
         (m.fatherName || '').toLowerCase().includes(q) ||
         phoneDisplay.includes(q) ||
-        (qDigits.length >= 2 && phoneDigits.includes(qDigits))
+        (qAsciiDigits.length >= 2 && phoneDigits.includes(qAsciiDigits))
       );
     });
   }, [activeMembers, memberQuery]);
@@ -387,10 +391,14 @@ export const PaymentPortalPage: React.FC = () => {
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-[#172D25]/75">
-                        {(selectedMember.publicPhone || selectedMember.phoneHint) && (
+                        {(selectedMember.contactPublic
+                          ? selectedMember.publicPhone || selectedMember.phoneHint
+                          : selectedMember.phoneHint || selectedMember.publicPhone) && (
                           <span className="inline-flex items-center gap-1 font-mono-num font-semibold text-[#075B43]">
                             <Phone className="w-3 h-3" />
-                            {selectedMember.publicPhone || selectedMember.phoneHint}
+                            {selectedMember.contactPublic
+                              ? selectedMember.publicPhone || selectedMember.phoneHint
+                              : selectedMember.phoneHint || selectedMember.publicPhone}
                           </span>
                         )}
                         {selectedMember.fatherName && (
@@ -445,7 +453,9 @@ export const PaymentPortalPage: React.FC = () => {
                       </div>
                     ) : (
                       matchingMembers.map((m) => {
-                        const phoneDisplay = m.publicPhone || m.phoneHint || '';
+                        const phoneDisplay = m.contactPublic
+                          ? m.publicPhone || m.phoneHint || ''
+                          : m.phoneHint || m.publicPhone || '';
                         return (
                           <button
                             key={m.memberId}

@@ -1,7 +1,8 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { useAuth } from './AuthContext';
+import { syncMissingMemberPhoneHints } from '../lib/dbService';
 import {
   AssociationEvent,
   AssociationSettings,
@@ -52,7 +53,8 @@ interface DataContextValue {
 const DataContext = createContext<DataContextValue | null>(null);
 
 export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { authReady, isStaff, isAdmin, user } = useAuth();
+  const { authReady, isStaff, isAdmin, user, hasPermission } = useAuth();
+  const checkedPhoneHintIdsRef = useRef<Set<string>>(new Set());
 
   const [loading, setLoading] = useState(true);
   const [members, setMembers] = useState<MemberPublic[]>([]);
@@ -347,6 +349,23 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       unsubs.forEach((u) => u());
     };
   }, [authReady, isStaff, isAdmin]);
+
+  // Silently backfill masked phoneHint for existing members when member-managing staff is signed in
+  useEffect(() => {
+    if (!authReady || !isStaff || !hasPermission('manage_members') || members.length === 0) {
+      return;
+    }
+    const unchecked = members.filter(
+      (m) =>
+        (!m.phoneHint || m.phoneHint.startsWith('+8801')) &&
+        !checkedPhoneHintIdsRef.current.has(m.memberId)
+    );
+    if (unchecked.length === 0) return;
+    unchecked.forEach((m) => checkedPhoneHintIdsRef.current.add(m.memberId));
+    syncMissingMemberPhoneHints(unchecked).catch(() => {
+      // Ignore background sync failures silently
+    });
+  }, [authReady, isStaff, hasPermission, members]);
 
   const summary = useMemo(() => computeFinancialSummary(deposits, expenses), [deposits, expenses]);
 
